@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "verified_date": "2026-12-01",
+  "repositories": [
+    {
+      "url": "https://github.com/MyoHub/myo_sim.git",
+      "commit": "5cd36ee4d823bced6cbd7c02424458ed0fefb2b2",
+      "directory": "myo_sim"
+    },
+    {
+      "url": "https://github.com/shihan-ma/NeuroMotion.git",
+      "commit": "590369ec2f395e6e228aa9dc58bf0fb87a2c0329",
+      "directory": "NeuroMotion"
+    },
+    {
+      "url": "https://github.com/shihan-ma/BioMime.git",
+      "commit": "3cdecc1945b9e70aaafd66b42a901ca1febc5425",
+      "directory": "BioMime"
+    },
+    {
+      "url": "https://github.com/neumovelab/diffneusim.git",
+      "commit": "64dc994dd159a69610201f3c4d77990e08a2e573",
+      "directory": "diffneusim"
+    },
+    {
+      "url": "https://github.com/neumovelab/diffneusim-experiments.git",
+      "commit": "4001703b74e26a231d8a18386ea314523989214f",
+      "directory": "diffneusim-experiments"
+    },
+    {
+      "url": "https://github.com/micropilot/pose2tendon_ID.git",
+      "commit": "07005857e87917eed93e23ddd8fe24cb3a250356",
+      "directory": "pose2tendon_ID"
+    },
+    {
+      "url": "https://github.com/sagarverma/emg2tendon.git",
+      "commit": "b7f9b8c776f13c96b235a3bab8136c78c4b02f3d",
+      "directory": "emg2tendon"
+    },
+    {
+      "url": "https://github.com/facebookresearch/emg2pose.git",
+      "commit": "5f6f62b1a0a08426adffe55900842e75a8adb38c",
+      "directory": "meta-emg2pose"
+    }
+  ],
+  "myo_sim_release": {
+    "version": "0.2.5",
+    "wheel_sha256": "9bd9634350e020cc744cd0d0faa12fe68b24ea466922071dad6d443be4639a6a",
+    "wheel_url": "https://files.pythonhosted.org/packages/02/bb/a9d62810443b95e7cfb31c88ea99728800166e04db6b9f918552190ca691/myo_sim-0.2.5-py3-none-any.whl"
+  },
+  "neuromotion_assets": [
+    {
+      "name": "ARMS_Wrist_Hand_Model_4.3.zip",
+      "size_bytes": 110661350,
+      "sha256": "11a7f7d50f199771c2ed235bb1b2ef2d3f7af53c3aac3d5eeb13bcaada8b8a2e"
+    },
+    {
+      "name": "model_linear.pth",
+      "size_bytes": 57560093,
+      "sha256": "4042113a7a90d2fa30b8e6df304542733091221d494dac564e5b09a04556484f"
+    },
+    {
+      "name": "model_logistic.pth",
+      "size_bytes": 57560093,
+      "sha256": "115c0e0359c86b73a030448ef683cec1d5d3c460416e2e04f5c30a20063fc14c"
+    },
+    {
+      "name": "muap_example.pkl",
+      "size_bytes": 12290897,
+      "sha256": "1a6e8dd5e999300e778bca8f24ee8f4e63f60d3f5322127607c9385e396b4058"
+    },
+    {
+      "name": "poses.csv",
+      "size_bytes": 642
+    },
+    {
+      "name": "muaps.npy",
+      "size_bytes": 209511138
+    }
+  ],
+  "asset_hash_note": "SHA256 computed on retrieved original bytes where available; size-only entries require additional verification. Do not deserialize untrusted pickle or checkpoints. Assets are excluded from source release."
+}

@@ -1,0 +1,9 @@
+{
+  "layout_csv": "path/to/verified_layout.csv",
+  "canonical_electrode_ids": ["example_A", "example_B"],
+  "recordings": {
+    "sub-example/ses-example/recording.npz": {
+      "electrode_ids_in_recording_order": ["example_B", "example_A"]
+    }
+  }
+}

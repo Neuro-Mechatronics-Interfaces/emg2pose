@@ -1,0 +1,26 @@
+# Proposed configuration; raw XDF and labels remain outside Git.
+data_root: ../Data
+results_root: ../Results
+subject: sub-example
+session: ses-example
+emg_stream: OpenEphys_EMG
+angle_stream: StereoHandTracker_Angles
+preprocessing:
+  bandpass_hz: [20, 450]
+  window_ms: 100
+  update_hz: 100
+  preserve_amplitude: true
+geometry:
+  physical_channel_map: null  # required before anatomical analysis
+  channel_binding: null  # explicit recorded label -> electrode ID
+  reference_pose: {forearm: neutral, wrist: neutral}
+  anatomical_anchor: brachioradialis
+  anchor_strip: null  # confirm for actual hardware revision
+  worn_strip_pitch_mm: null
+  circumference_mm: null
+  distal_sign: null
+  circumferential_sign: null
+validation:
+  split: leave_one_orientation_out
+  group_by: trial_id
+  require_sync_audit: true

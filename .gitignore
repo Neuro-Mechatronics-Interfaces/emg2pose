@@ -1,20 +1,57 @@
-# gitignore file for a SolidWorks project
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.env
+*.xdf
+*.c3d
+*.trc
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.pt
+*.pth
+*.ckpt
+Data/
+data/
+Results/
+results/
+private/
+*.mp4
+*.avi
+# Third-party assets and model checkouts must remain outside this repository.
+External_Resources/
+models/musculoskeletal/
+models/third_party/
+*.osim
+*.pkl
+*.zip
+*.whl
 
-# SolidWorks temporary files
-~$*.sldprt
-~$*.sldasm
-~$*.slddrw
-~$*.sld
-
-# For systems with case-sensitive (SolidWorks uses both)
-~$*.SLDPRT
-~$*.SLDASM
-~$*.SLDDRW
-~$*.SLD
-
-# SolidWorks backups and auto-recovery
-*.bak
-*.swbak
-
-# Cache of simulation results
-/simulation_results/
+# Local scientific reports, hardware files and configuration
+*.html
+*.stl
+*.STL
+*.obj
+*.dxf
+*.DXF
+*.kicad_pcb
+*.kicad_sch
+*.SLDPRT
+*.SLDASM
+*.sldprt
+*.sldasm
+*.pkl
+*.pickle
+*.csv
+*.parquet
+*.mat
+*.local.json
+*.local.yaml
+*.local.yml
+*.pem
+*.key

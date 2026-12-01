@@ -1,0 +1,5 @@
+{
+  "forearm": {"stream": "REPLACE_WITH_VERIFIED_STREAM", "mount": "forearm", "columns": [0,1,2,3], "order": "xyzw", "direction": "sensor_to_world"},
+  "parent": {"stream": "REPLACE_WITH_INDEPENDENT_UPPER_ARM_STREAM", "mount": "upper_arm", "columns": [0,1,2,3], "order": "xyzw", "direction": "sensor_to_world"},
+  "calibration": {"mode": "upper_arm_reference", "axis_reference": [0,0,1], "positive_sign": 1, "neutral_start": 0.0, "neutral_end": 1.0, "max_gap_s": 0.1, "max_neutral_spread_deg": 5, "max_swing_deg": 20, "min_deg": -100, "max_deg": 100, "frame": "REPLACE_WITH_REGISTERED_FRAME", "provenance": "EXAMPLE ONLY: replace all axis, sign, timing, mounting and convention values with independently verified calibration"}
+}

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "emg2hand"
+version = "0.4.0"
+description = "Research tools for wearable EMG and neuromusculoskeletal hand modeling"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "scikit-learn>=1.2"]
+[project.optional-dependencies]
+xdf = ["pyxdf>=1.16"]
+viz = ["plotly>=5"]
+dev = ["pytest>=7"]
+myohand = ["mujoco>=3"]
+[project.scripts]
+emg2hand = "emg2hand.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
