@@ -13,6 +13,7 @@ xdf = ["pyxdf>=1.16"]
 viz = ["plotly>=5"]
 dev = ["pytest>=7"]
 myohand = ["mujoco>=3"]
+desktop = ["mujoco==3.17.0", "myo-sim==0.2.5", "scipy>=1.14", "pylsl>=1.17,<2"]
 [project.scripts]
 emg2hand = "emg2hand.cli:main"
 [tool.setuptools.packages.find]
