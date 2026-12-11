@@ -103,6 +103,33 @@ python scripts/live_myohand.py send-lsl --landmarks
 
 The dynamic mode uses an ideal virtual controller with muscle actuators disabled. It illustrates position following through the model’s mechanics.
 
+### Muscle-driven MyoHand
+
+```powershell
+python scripts/live_myohand.py synthetic --muscle-driven --muscles
+python scripts/live_myohand.py udp --muscle-driven --muscles
+```
+
+`--muscle-driven` uses 31 native MyoHand actuators to follow 14 finger flexion coordinates. The wrist has neutral support, and finger abduction and thumb CMC motion are free from direct control. The reference brakes to a hold when finger targets stop arriving. This mode accepts the same named angles and landmarks as the desktop viewer. Excitations and activations are model outputs from position feedback.
+
+Run the six-second synthetic test or replay a single saved trial headlessly. The parent directory for `--output` must exist. Keep these outputs outside Git.
+
+```powershell
+python scripts/replay_muscle_hand.py
+python scripts/replay_muscle_hand.py --input trial.npz --output replay.npz
+```
+
+The trial NPZ contains `time_s` in increasing seconds, `joint_names` as a Unicode array of MyoHand coordinate names, and `target_rad` as a sample-by-joint array of signed radians. The 14 controller coordinates are required in any column order: `mp_flexion_r`, `ip_flexion_r`, and `mcpN_flexion_r`, `pmN_flexion_r`, and `mdN_flexion_r` for digits 2–5. Use NaN for an unavailable command row. Optional `reference_rad` and boolean `reference_valid` carry the reference and its per-coordinate validity mask.
+
+For a saved deployment examples NPZ, pass `--deployment-summary summary.json --trial ID` with `--input`; use the exact trial ID in the archive. Replay preserves the recorded time offsets and applies each target on the next native step. The output includes requested, bounded, and simulated angles, excitation and activation traces, and peak joint-limit excursion. Where reference labels are available, it compares the direct and simulated poses on common valid entries after a one-second warm-up. These experiments use generic MyoHand dynamics.
+
+The offline retargeting workflow uses `scripts/prepare_ik_targets.py` for
+palm-local optical targets, `scripts/biomechanics_phase.py` for the fixed
+kinematic pilot, and `scripts/retarget_phase.py` for the pose and dynamics
+audit. See each script's `--help` for the required inputs and run IDs.
+`scripts/dynamics_smoothing_audit.py` compares candidate derivatives on the
+same saved source frames. Outputs are model-relative estimates.
+
 ### Muscle paths and heat index
 
 In MyoArm, press **1** for a translucent rib cage and upper spine, **2** to

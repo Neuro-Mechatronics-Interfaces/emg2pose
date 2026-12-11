@@ -16,6 +16,7 @@ from scipy.spatial.transform import Rotation
 
 from emg2hand.live_muscle_heat import MotionHeat
 from emg2hand.live_pose_models import ARM, MODEL_NAMES, PALM_ANCHORS, WRIST, PoseModel, palm_frame, palm_motion
+from emg2hand.muscle_hand import MuscleHand
 from emg2hand.optical_arm import OpticalArm, torso_alignment
 
 
@@ -88,8 +89,11 @@ def incoming_pose(message):
 
 
 class Tracking:
-    def __init__(self, tracker_alignment, model_name="myohand", *, palm_orientation=False):
-        self.pose_model = PoseModel(model_name)
+    def __init__(self, tracker_alignment, model_name="myohand", *, palm_orientation=False, muscle_driven=False):
+        if muscle_driven and model_name != "myohand":
+            raise ValueError("Muscle-driven tracking requires MyoHand")
+        self.muscle_hand = MuscleHand() if muscle_driven else None
+        self.pose_model = self.muscle_hand.pose if self.muscle_hand else PoseModel(model_name)
         self.model, self.data = self.pose_model.model, self.pose_model.data
         self.target = self.pose_model.base.copy()
         self.subject_id = None
@@ -253,6 +257,8 @@ class Tracking:
             self.arm_stream = False
             self.wrist_source = None
             self.reset_wrist()
+            if self.muscle_hand:
+                self.muscle_hand.clear_target()
         indices = set()
         if joints:
             for name, value in joints.items():
@@ -295,9 +301,16 @@ class Tracking:
                     self.wrist_source = "palm"
                 status.append(self.solve_palm(landmarks, basis))
         self.pose_model.apply_couplings(self.target)
+        if self.muscle_hand and (digits or indices.intersection(self.muscle_hand.joints)):
+            self.muscle_hand.set_target(self.target[self.muscle_hand.joints])
         return " | ".join(status) or "named joint tracking"
 
     def advance(self, steps=0):
+        if self.muscle_hand:
+            for _ in range(steps):
+                self.muscle_hand.step()
+            mj.mj_forward(self.model, self.data)
+            return
         if not steps:
             self.data.qpos[:] = self.target
             self.data.qvel[:] = 0
@@ -518,7 +531,7 @@ class MyoArmViews:
 
 
 def viewer_overlays(show_controls, show_wrist_key, wrist_notice, heat_notice, comparison_notice,
-                    anatomy_shortcuts=(), joint_angles=""):
+                    anatomy_shortcuts=(), joint_angles="", muscle_notice=""):
     if show_controls:
         rows = [("Left drag", "Orbit"), ("Right drag", "Pan"), ("Scroll", "Zoom")]
         if show_wrist_key:
@@ -531,8 +544,8 @@ def viewer_overlays(show_controls, show_wrist_key, wrist_notice, heat_notice, co
     keys, actions = zip(*rows)
     texts = [(mj.mjtFontScale.mjFONTSCALE_150, mj.mjtGridPos.mjGRID_BOTTOMLEFT,
               "\n".join(keys), "\n".join(actions))]
-    if joint_angles or wrist_notice:
-        notice = "\n".join(filter(None, (wrist_notice, joint_angles)))
+    if joint_angles or wrist_notice or muscle_notice:
+        notice = "\n".join(filter(None, (wrist_notice, joint_angles, muscle_notice)))
         size = mj.mjtFontScale.mjFONTSCALE_100 if joint_angles else mj.mjtFontScale.mjFONTSCALE_150
         texts.append((size, mj.mjtGridPos.mjGRID_TOPRIGHT, notice, ""))
     if heat_notice is not None:
@@ -558,7 +571,9 @@ def main():
     parser.add_argument("--landmarks", action="store_true", help="Use landmark packets in a synthetic source")
     parser.add_argument("--palm-orientation", action="store_true",
                         help="Use the tracked palm orientation when the packet has no wrist input")
-    parser.add_argument("--dynamic", action="store_true", help="Use virtual position tracking through MuJoCo dynamics")
+    dynamics = parser.add_mutually_exclusive_group()
+    dynamics.add_argument("--dynamic", action="store_true", help="Use virtual position tracking through MuJoCo dynamics")
+    dynamics.add_argument("--muscle-driven", action="store_true", help="Track MyoHand finger flexion with native muscles")
     parser.add_argument("--seconds", type=float, default=0, help="Stop after this many seconds, or 0 to run until closed")
     parser.add_argument("--headless", action="store_true", help="Run without the native viewer")
     args = parser.parse_args()
@@ -571,8 +586,11 @@ def main():
         if selection is None:
             return
         args.model, args.muscles, args.muscle_heat = selection
+    if args.muscle_driven and (args.model != "myohand" or args.source.startswith("send-")):
+        parser.error("--muscle-driven requires a MyoHand viewer or headless receiver")
     alignment = unit_quaternion(args.tracker_to_model_wxyz) if args.tracker_to_model_wxyz else None
-    tracking = Tracking(alignment, args.model, palm_orientation=args.palm_orientation)
+    tracking = Tracking(alignment, args.model, palm_orientation=args.palm_orientation,
+                        muscle_driven=args.muscle_driven)
     if args.dynamic:
         tracking.model.opt.disableflags |= mj.mjtDisableBit.mjDSBL_ACTUATION
     if args.source.startswith("send-"):
@@ -632,7 +650,8 @@ def main():
                 if tracking.arm is not None:
                     anatomy = MyoArmViews(tracking, args.muscles or args.muscle_heat)
         model_label = {"myohand": "MyoHand", "myoarm": "MyoArm"}[args.model]
-        print(f"{model_label} {args.source} | {'dynamic' if args.dynamic else 'kinematic'}", flush=True)
+        mode = "muscle-driven" if args.muscle_driven else "dynamic" if args.dynamic else "kinematic"
+        print(f"{model_label} {args.source} | {mode}", flush=True)
         start = next_status = previous = time.perf_counter()
         last_valid, last_seq, seq, applied, rejected = -np.inf, -1, 0, 0, 0
         status_time, status_applied = start, 0
@@ -686,7 +705,7 @@ def main():
                 except ValueError:
                     rejected += 1
             step_dt = tracking.model.opt.timestep
-            steps = max(1, round(min(now - previous, .05) / step_dt)) if args.dynamic else 0
+            steps = max(1, round(min(now - previous, .05) / step_dt)) if args.dynamic or args.muscle_driven else 0
             pose_changed = needs_pose or bool(steps)
             if pose_changed or heat is not None:
                 with viewer.lock() if viewer else nullcontext():
@@ -696,6 +715,8 @@ def main():
                     heat_status = heat.paint(now - previous, now - last_valid <= .25) if heat is not None else ""
             if now >= next_status:
                 active = status if now - last_valid <= .5 else "no recent pose; holding target"
+                if tracking.muscle_hand:
+                    active = f"{status} | muscle reference {tracking.muscle_hand.status}"
                 if heat is not None:
                     active += f" | heat index {heat_status}"
                     displayed_heat = heat_status
@@ -731,7 +752,8 @@ def main():
                             anatomy.toggle(key, viewer.cam, viewer.opt)
                         anatomy_changed = True
                 overlay = (show_controls, show_wrist_key, wrist_notice, displayed_heat, comparison_notice,
-                           anatomy.shortcuts() if anatomy else (), anatomy.angles(tracking.data) if anatomy else "")
+                           anatomy.shortcuts() if anatomy else (), anatomy.angles(tracking.data) if anatomy else "",
+                           f"Muscle-driven · {tracking.muscle_hand.status}" if tracking.muscle_hand else "")
                 overlay_changed = overlay != last_overlay
                 if overlay_changed:
                     viewer.set_texts(viewer_overlays(*overlay))

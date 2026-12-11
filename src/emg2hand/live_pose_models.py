@@ -57,11 +57,14 @@ def palm_motion(reference, current):
 
 
 class PoseModel:
-    def __init__(self, name):
+    def __init__(self, name, *, support_wrist=False):
         import myo_sim
 
         if version("myo-sim") != "0.2.5":
             raise ValueError("Desktop model bindings require myo-sim 0.2.5")
+        if support_wrist and name != "myohand":
+            raise ValueError("Neutral wrist support is available for MyoHand only")
+        supports = set()
         if name == "myoarm":
             spec = myo_sim.load_spec(MODEL_NAMES[name])
             # Keep the collarbone, scapula and their compensating frames at rest.
@@ -73,6 +76,16 @@ class PoseModel:
                     spec.delete(equality)
             for joint in fixed_joints:
                 spec.delete(joint)
+            self.model = spec.compile()
+            self.data = mj.MjData(self.model)
+        elif support_wrist:
+            spec = myo_sim.load_spec(MODEL_NAMES[name])
+            for joint in WRIST:
+                support = f"neutral_support_{joint}"
+                spec.add_equality(name=support, type=mj.mjtEq.mjEQ_JOINT,
+                                  objtype=mj.mjtObj.mjOBJ_JOINT, name1=joint,
+                                  data=[0.] * 12, solref=[.01, 1.])
+                supports.add(support)
             self.model = spec.compile()
             self.data = mj.MjData(self.model)
         else:
@@ -106,6 +119,8 @@ class PoseModel:
         # The compiled joint polynomials use displacements from qpos0.
         self.couplings = []
         for i in range(model.neq):
+            if model.equality(i).name in supports:
+                continue
             dependent, driver = model.eq_obj1id[i], model.eq_obj2id[i]
             if (not model.eq_active0[i] or model.eq_type[i] != mj.mjtEq.mjEQ_JOINT
                     or dependent < 0 or driver not in self.indices.values()
