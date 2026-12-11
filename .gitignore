@@ -55,3 +55,6 @@ models/third_party/
 *.local.yml
 *.pem
 *.key
+
+# MuJoCo runtime diagnostics are generated locally.
+/MUJOCO_LOG.TXT
