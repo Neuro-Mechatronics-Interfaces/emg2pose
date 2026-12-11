@@ -1,0 +1,13 @@
+{
+  "verified": false,
+  "provenance": "REPLACE with annotation and scaling provenance",
+  "model": "myohand_r",
+  "myo_sim_version": "0.2.5",
+  "laterality": "right",
+  "fixed_reference_qpos": [],
+  "fit_joints": [],
+  "landmarks": [],
+  "max_landmark_rmse_m": null,
+  "max_equality_residual": null,
+  "annotation_example": {"index": 0, "body": "REPLACE_WITH_BODY_NAME", "local_xyz_m": [0, 0, 0]}
+}
