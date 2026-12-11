@@ -118,6 +118,15 @@ def test_workflow_execute_from_prepared(dataset, workflow_source):
     resumed = subprocess.run([*cmd, '--execute'], capture_output=True, text=True, check=True)
     assert 'SKIP verified:' in resumed.stdout and 'RUN prepare-batch' not in resumed.stdout
     script = Path(__file__).resolve().parents[1] / 'scripts/review_landmark_trial.py'
+    extended_receipt = dataset/'processed/sub-001_ses-008_extended_slot0.npz.workflow.json'
+    receipt = json.loads(extended_receipt.read_text(encoding='utf-8'))
+    helper = str(script.with_name('benchmark_masked_human.py'))
+    assert receipt['inputs'][helper] == file_sha256(helper)
+    oracle_receipt = dataset/'processed/sub-001_ses-008_orientation_oracle_slot0.npz.workflow.json'
+    oracle_provenance = json.loads(oracle_receipt.read_text(encoding='utf-8'))
+    for name in ('benchmark_masked_human.py', 'benchmark_human_extended.py'):
+        dependency = script.with_name(name)
+        assert oracle_provenance['inputs'][str(dependency)] == file_sha256(dependency)
     subprocess.run([sys.executable,str(script),'--results-root',str(dataset),'--trial','0'],capture_output=True,text=True,check=True)
     assert (dataset/'processed/sub-001_ses-008_run-001_landmark_orientation_slot0_trial_0.html').exists()
 

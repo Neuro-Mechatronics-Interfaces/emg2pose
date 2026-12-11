@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-import hashlib
 import json
 from pathlib import Path
 
@@ -13,15 +12,12 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from emg2hand.io import file_sha256
+
 
 POSTURES = ("pronated", "neutral", "supinated")
 PREP_SHA = "1c1858296abfa94b9e1ae93815de80542b165d5d56bdddb061224afc55941721"
 CUES_SHA = "48500f255f26b22aa8ab0323b9d3c2a2221c5312f60608c2866d4ea7e022843b"
-
-
-def read_sha(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def quaternion_mean(values):
@@ -31,7 +27,7 @@ def quaternion_mean(values):
 
 def extract_trials(prepared, cue_summary):
     prep_path = prepared / "summary.json"
-    if read_sha(prep_path) != PREP_SHA or read_sha(cue_summary) != CUES_SHA:
+    if file_sha256(prep_path) != PREP_SHA or file_sha256(cue_summary) != CUES_SHA:
         raise ValueError("Prepared or cue summary checksum differs from the pinned source")
     prep = json.loads(prep_path.read_text(encoding="utf-8"))
     cues = json.loads(cue_summary.read_text(encoding="utf-8"))
@@ -46,7 +42,7 @@ def extract_trials(prepared, cue_summary):
         if not trials:
             continue
         source = prepared / rec["shard"]
-        if read_sha(source) != rec["sha256"]:
+        if file_sha256(source) != rec["sha256"]:
             raise ValueError(f"Prepared shard checksum mismatch: {source.name}")
         with np.load(source, allow_pickle=False) as data:
             if "imu1_wxyz" not in data:
@@ -217,7 +213,7 @@ def main():
         raise ValueError("No trials met the matched setup")
     predictions, folds = predict_folds(rows)
     scores = summarize(predictions)
-    metadata = dict(prepared_sha256=PREP_SHA, cue_summary_sha256=CUES_SHA, code_sha256=read_sha(Path(__file__)),
+    metadata = dict(prepared_sha256=PREP_SHA, cue_summary_sha256=CUES_SHA, code_sha256=file_sha256(Path(__file__)),
                     sklearn_version=sklearn_version, numpy_version=np.__version__,
                     minimum_training_trials_per_expert_and_gesture=2,
                     matched_input_trials=len(rows), rejected=rejected, folds=folds, results=scores)

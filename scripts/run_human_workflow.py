@@ -146,18 +146,21 @@ def run_session(args, root, out, row):
            args.execute, outputs=pair(kin), metadata=landmark_metadata)
     invoke("inspect_landmark_quality.py", common, args.execute)
     extended = processed / f"{prefix}_extended_slot{slot}.npz"
+    benchmark_inputs = (prep, kin, SCRIPTS / "benchmark_masked_human.py")
+    shared_benchmark_inputs = (*benchmark_inputs, SCRIPTS / "benchmark_human_extended.py")
     invoke("benchmark_human_extended.py",
            ["--results-root", out, "--subject", args.subject, "--sessions", session, "--hand-slot", slot],
-           args.execute, outputs=pair(extended), inputs=(prep, kin))
+           args.execute, outputs=pair(extended), inputs=benchmark_inputs)
     invoke("report_human_benchmark.py", ["--predictions", extended], args.execute,
            outputs=(extended.with_suffix(".html"),), inputs=pair(extended))
     oracle = processed / f"{prefix}_orientation_oracle_slot{slot}.npz"
-    invoke("benchmark_orientation_oracle.py", common, args.execute, outputs=pair(oracle), inputs=(prep, kin))
+    invoke("benchmark_orientation_oracle.py", common, args.execute,
+           outputs=pair(oracle), inputs=shared_benchmark_inputs)
     targets = kin.with_name(kin.stem + "_ik_targets.npz")
     invoke("prepare_ik_targets.py", common, args.execute, outputs=pair(targets), inputs=(kin,))
     if args.mlp:
         mlp = processed / f"{prefix}_mlp_slot{slot}.npz"
-        invoke("benchmark_temporal_mlp.py", common, args.execute, outputs=pair(mlp), inputs=(prep, kin))
+        invoke("benchmark_temporal_mlp.py", common, args.execute, outputs=pair(mlp), inputs=shared_benchmark_inputs)
         invoke("report_human_benchmark.py", ["--predictions", mlp], args.execute,
                outputs=(mlp.with_suffix(".html"),), inputs=pair(mlp))
 
