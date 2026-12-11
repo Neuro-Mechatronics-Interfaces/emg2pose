@@ -61,3 +61,49 @@ def test_batch_planning_read_only(tmp_path):
     (p/'s1'/'sub-test_s1_task-emg2hand_run-001_emg.xdf').touch()
     assert prepare_batch(root,'sub-test',['s1'],out)[0]['status']=='ambiguous recording'
     with pytest.raises(ValueError):prepare_batch(root,'sub-test',['s1'],root/'outputs',execute=True)
+
+
+def test_selected_missing_targets_fail_clearly():
+    import pytest
+    q=np.zeros((5,4));q[:,2]=np.nan
+    schema={name:{'column':i,'unit':'rad','sign':1,'zero':0} for i,name in enumerate(JOINTS)}
+    with pytest.raises(ValueError,match='selected joint targets contain missing values'):
+        select_angles(q,schema)
+    schema[JOINTS[2]]['column']=3
+    assert np.isfinite(select_angles(q,schema)).all()
+
+
+def test_load_prepared_keeps_complete_selected_rows_and_splits_dropout(tmp_path):
+    import json
+    from emg2hand.continuous import load_prepared
+    from emg2hand.dataset import paired_windows
+
+    fs = 2000
+    emg_time = np.arange(2 * fs) / fs
+    angle_time = np.arange(0, 2, .02)
+    angles = np.column_stack((angle_time, 2 * angle_time, 3 * angle_time, np.full(len(angle_time), np.nan)))
+    angles[(angle_time > .9) & (angle_time < 1.1), 1] = np.nan
+    prepared, _ = paired_windows(
+        emg_time, np.sin(2 * np.pi * 70 * emg_time)[:, None], angle_time, angles,
+        [('1', 'flex', 'neutral', .1, 1.8)], fs,
+    )
+    complete = prepared['angle_valid'][:, :3].all(axis=1)
+    assert complete.any() and not complete.all()
+    # A false validity bit must exclude a row even if its value is finite.
+    prepared['angles'][~complete, 1] = 999.
+    path = tmp_path / 'partial.npz'
+    np.savez_compressed(path, **prepared)
+    path.with_suffix('.json').write_text(json.dumps({'subject': 'sub-test', 'session': 's1'}))
+    schema = {name: {'column': i, 'unit': 'rad', 'sign': 1, 'zero': 0} for i, name in enumerate(JOINTS)}
+
+    result = load_prepared([path], schema)
+    np.testing.assert_array_equal(result['source_index'], np.flatnonzero(complete))
+    np.testing.assert_array_equal(result['time'], prepared['time'][complete])
+    blocks = segments(result, np.arange(len(result['time'])))
+    assert len(blocks) == 2
+    history = causal_history(result, lags=(.04,))
+    assert history[blocks[1][0], 1] == result['emg_rms'][blocks[1][0], 0]
+    # A surviving pair can't infer a regular interval across a removed row.
+    sparse = {'time': np.array([0., .04]), 'trial_id': np.array(['t', 't']),
+              'source_index': np.array([0, 2])}
+    assert [part.tolist() for part in segments(sparse, [0, 1])] == [[0], [1]]

@@ -58,8 +58,7 @@ class Dynamics:
         return np.clip(cmd,-1,1),np.arange(win//2,len(t)-win//2)
 
 
-def select_angles(angles,schema):
-    """Require explicit semantics, sign, zero and units for each selected column."""
+def _selected_angles(angles, schema, validity=None):
     angles=np.asarray(angles,float);cols=[];out=[]
     if angles.ndim!=2:raise ValueError('angles must be 2D')
     if set(schema)!=set(JOINTS): raise ValueError(f'need explicit definitions for {JOINTS}')
@@ -67,7 +66,21 @@ def select_angles(angles,schema):
         v=schema[name];c=v['column'];unit=v['unit'];sign=v['sign'];offset=v['zero']
         if not isinstance(c,int) or not 0<=c<angles.shape[1] or c in cols or unit not in ('deg','rad') or sign not in (-1,1) or not isinstance(offset,(int,float)) or not np.isfinite(offset):raise ValueError(f'invalid angle definition: {name}')
         cols.append(c);out.append(sign*(angles[:,c]-offset)*(np.pi/180 if unit=='deg' else 1.))
-    return np.column_stack(out)
+    selected=np.column_stack(out)
+    if validity is not None:
+        if validity.shape != angles.shape or validity.dtype != np.dtype(bool):
+            raise ValueError('angle_valid must be a boolean mask matching the angle array')
+        selected[~validity[:, cols]] = np.nan
+    return selected
+
+
+def select_angles(angles,schema):
+    """Convert a complete trajectory using an explicit joint schema."""
+    selected = _selected_angles(angles, schema)
+    if not np.isfinite(selected).all():
+        missing={name:int((~np.isfinite(selected[:,i])).sum()) for i,name in enumerate(JOINTS) if not np.isfinite(selected[:,i]).all()}
+        raise ValueError(f'selected joint targets contain missing values: {missing}')
+    return selected
 
 
 def load_prepared(paths,schema,geometry_manifest=None):
@@ -89,13 +102,22 @@ def load_prepared(paths,schema,geometry_manifest=None):
         if not subject: raise ValueError(f'{p}: missing subject ID; regenerate with prepare --subject')
         with np.load(p,allow_pickle=False) as f:
             d={k:f[k] for k in ('time','emg_rms','angles','trial_id','orientation','gesture')}
+            selected = _selected_angles(d['angles'], schema, f.get('angle_valid'))
+        keep = np.isfinite(selected).all(axis=1)
+        if not keep.any():
+            raise ValueError(f'{p}: no complete rows for the selected joint targets')
+        if any(len(values) != len(keep) for values in d.values()):
+            raise ValueError(f'{p}: prepared arrays have inconsistent row counts')
+        d = {key: values[keep] for key, values in d.items()}
+        d['angles'] = selected[keep]
+        d['source_index'] = np.flatnonzero(keep)
         if geometry_manifest is not None:
             entry=manifest['recordings'].get(f'{subject}/{session}/{p.name}')
             if not entry: raise ValueError(f'no recording binding for {p.name}')
             ids=entry['electrode_ids_in_recording_order']
             if len(ids)!=d['emg_rms'].shape[1] or len(set(ids))!=len(ids) or set(ids)!=set(canonical): raise ValueError('recording binding must cover identical verified contacts; register different layouts separately')
             d['emg_rms']=d['emg_rms'][:,[ids.index(i) for i in canonical]]
-        d['angles']=select_angles(d['angles'],schema);n=len(d['time']);d['session']=np.full(n,f'{subject}/{session}');d['trial_id']=np.array([f'{subject}/{session}/{x}' for x in d['trial_id']]);chunks.append(d)
+        n=len(d['time']);d['session']=np.full(n,f'{subject}/{session}');d['trial_id']=np.array([f'{subject}/{session}/{x}' for x in d['trial_id']]);chunks.append(d)
     out={k:np.concatenate([c[k] for c in chunks]) for k in chunks[0]}
     validate(out)
     if bound_layout is not None: out["layout"]=bound_layout
@@ -115,8 +137,16 @@ def validate(d):
 def segments(d,idx):
     idx=np.asarray(idx,int);out=[]
     for tid in np.unique(d['trial_id'][idx]):
-        sel=idx[d['trial_id'][idx]==tid];sel=sel[np.argsort(d['time'][sel])];dt=np.diff(d['time'][sel]);cuts=np.where(dt>min(.1,1.5*np.median(dt)))[0]+1 if len(dt) else []
-        out.extend(np.split(sel,cuts))
+        sel = idx[d['trial_id'][idx] == tid]
+        sel = sel[np.argsort(d['time'][sel])]
+        dt = np.diff(d['time'][sel])
+        if not len(dt):
+            out.append(sel)
+            continue
+        gaps = dt > min(.1, 1.5 * np.median(dt))
+        if 'source_index' in d:
+            gaps |= np.diff(d['source_index'][sel]) != 1
+        out.extend(np.split(sel, np.flatnonzero(gaps) + 1))
     return out
 
 

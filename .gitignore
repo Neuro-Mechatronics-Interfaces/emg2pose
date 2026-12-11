@@ -58,3 +58,9 @@ models/third_party/
 
 # MuJoCo runtime diagnostics are generated locally.
 /MUJOCO_LOG.TXT
+
+# Local prefix environments and machine-specific cache
+.conda-env/
+.conda/
+.envs/
+*.local.md

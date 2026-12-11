@@ -30,7 +30,7 @@ def prepare_batch(root,subject,sessions,out_dir,run='run-001',execute=False,emg_
         if p.exists() or p.with_suffix('.json').exists():row['status']='skipped existing output';continue
         try:
             data,audit=prepare_xdf(row['candidate_xdf'][0],row['labels'],session,p,emg_stream=emg_stream,angle_stream=angle_stream,subject=subject)
-            row['status']='prepared';row['windows']=len(data['time']);row['angle_columns']=data['angles'].shape[1];row['size_bytes']=p.stat().st_size
+            row['status']='prepared';row['windows']=len(data['time']);row['angle_columns']=data['angles'].shape[1];row['size_bytes']=p.stat().st_size;row['angle_valid_counts']=data['angle_valid'].sum(axis=0).tolist();row['angle_columns_without_data']=[i for i,n in enumerate(row['angle_valid_counts']) if n==0]
             del data,audit
         except Exception as exc:row['status']='failed';row['error']=f'{type(exc).__name__}: {exc}'
     # Audit stays external and private.

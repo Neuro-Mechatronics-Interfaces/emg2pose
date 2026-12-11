@@ -1,6 +1,14 @@
 """Explicit stream selection, timebase checks and read-only dataset discovery."""
+import hashlib
 from pathlib import Path
 import numpy as np
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 def discover(root):
     root = Path(root).resolve(strict=True)
