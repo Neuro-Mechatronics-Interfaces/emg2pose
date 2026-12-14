@@ -2,12 +2,14 @@
 
 import argparse
 import base64
+import csv
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
 from threading import Lock
+from urllib.parse import unquote
 
 import mujoco as mj
 import myo_sim
@@ -17,14 +19,18 @@ from scipy.spatial.transform import Rotation
 
 from anatomy_scene import POSE_DURATION_S, SAMPLE_STEP_S, VIEWER, capture_scene, encode_scene, load_exo_helpers
 from anatomy_skin import DEFAULT_AVATAR
+from anatomy_library import StudioLibrary
+from anatomy_proportions import display_model
 from anatomy_viewer import MODELS, apply_joint_couplings, demo_pose
 from emg2hand.hand_geometry import estimate_segment_lengths
 from emg2hand.live_pose_models import palm_frame
 from emg2hand.optical_arm import torso_alignment
+from emg2hand.optical_detail import standing_pose
 from live_myohand import HAND_EDGES, Tracking
 
 
 UI = Path(__file__).with_name("pose_studio_ui")
+SAVED_STREAM = object()
 CAMERA = [[1, 0, 0], [0, 0, 1], [0, -1, 0]]
 JOINT_GROUPS = (
     ("Shoulder", (("elv_angle", "Elevation plane"), ("shoulder_elv", "Elevation"),
@@ -48,13 +54,20 @@ def load_upper_replay(path):
 
 
 def upper_body_scene(skin_path, avatar_profile="male"):
-    model, data = myo_sim.load(MODELS["upper"])
-    times = np.linspace(0., POSE_DURATION_S, round(POSE_DURATION_S / SAMPLE_STEP_S) + 1)
-    return capture_scene(
+    from setup_makehuman import resources
+
+    model = display_model(myo_sim.load(MODELS["full"])[0])
+    data = mj.MjData(model)
+    # Interpolate the optional demo between sparse keyframes. Live frames use full FK.
+    times = np.linspace(0., POSE_DURATION_S, 31)
+    scene = capture_scene(
         model, data, times, lambda _i, t: demo_pose(model, data, t),
-        description="Simulated upper-body motion with MyoSim joint angles.",
-        camera=CAMERA, studio_layers=True, skin_path=skin_path, avatar_profile=avatar_profile,
+        description="Simulated arm and finger motion on the full MyoSim body.",
+        camera=CAMERA, studio_layers=True, male_root=resources(), path_samples=12,
     )
+    scene["model"] = MODELS["full"]
+    scene["proportions"] = "adult-male-v1"
+    return scene
 
 
 def recorded_hand(path, trial, skin_path=None):
@@ -196,18 +209,52 @@ def recorded_arm(recording, cutoff_hz=None, skin_path=None, sleeve=None, avatar_
     ))
 
 
+def live_paths(data, tendons, layers):
+    """Sample equal-length intervals in batches, preserving both attachment sites."""
+    groups = {}
+    for name, (index, count, visible) in tendons.items():
+        if layers & visible and data.ten_wrapnum[index] >= 2:
+            groups.setdefault((data.ten_wrapnum[index], count), []).append((name, index))
+    paths = {}
+    wraps = data.wrap_xpos.reshape(-1, 3)
+    for (size, count), entries in groups.items():
+        names, indices = zip(*entries)
+        start = data.ten_wrapadr[list(indices)]
+        points = wraps[start[:, None] + np.arange(size)] * 1000
+        delta = np.diff(points, axis=1)
+        lengths = np.linalg.norm(delta, axis=2)
+        ends = lengths.cumsum(axis=1)
+        distances = ends[:, -1:] * np.linspace(0., 1., count)
+        # Accumulate each segment's contribution, ignoring coincident wrap sites.
+        fraction = distances[:, :, None] - (ends - lengths)[:, None, :]
+        divisor = lengths[:, None, :]
+        np.divide(fraction, divisor, out=fraction, where=divisor > 0)
+        np.clip(fraction, 0., 1., out=fraction)
+        samples = points[:, :1] + np.einsum("ijk,ikl->ijl", fraction, delta)
+        paths.update(zip(names, samples.reshape(len(names), -1).tolist()))
+    return paths
+
+
 class LiveUpperBody:
     def __init__(self, scene):
-        self.model, self.data = myo_sim.load(MODELS["upper"])
+        key = "full" if scene.get("model") == MODELS["full"] else "upper"
+        self.model_name = MODELS[key]
+        self.model, self.data = myo_sim.load(MODELS[key])
+        self.proportions = scene.get("proportions")
+        self.render_model = self.model
+        if self.proportions == "adult-male-v1":
+            self.render_model = display_model(self.model)
+            self.data = mj.MjData(self.render_model)
         self.exo = load_exo_helpers()
         self.lock = Lock()
-        demo_pose(self.model, self.data, 0.)
-        self.rest = self.data.qpos.copy()
+        self.rest = standing_pose(self.model)
+        apply_joint_couplings(self.model, self.rest)
         self.geoms = {part["track"]: self.model.geom(part["id"]).id for part in scene["parts"]}
         self.skin = {track: self.model.body(track.split("/", 1)[1]).id
                      for track in scene.get("skin", {}).get("tracks", ())}
         self.tendons = {path["id"]: (self.model.tendon(path["id"]).id, path["count"],
-                                     {path["layer"], path.get("muscle")})
+                                     {path["layer"], path.get("muscle")} |
+                                     ({"Avatar skin"} if path.get("contour") else set()))
                         for path in scene["paths"]}
         self.addresses = {}
         self.controls = self._controls()
@@ -236,43 +283,72 @@ class LiveUpperBody:
             result[side] = groups
         return result
 
-    def pose(self, angles, visible_layers):
+    def pose(self, angles, visible_layers, stream=None, reset=False, since=None):
         if not isinstance(angles, dict) or not isinstance(visible_layers, list):
             raise ValueError("Expected a named angle map and a list of visible tendon layers")
         if any(not isinstance(layer, str) for layer in visible_layers):
             raise ValueError("Anatomy layers must be names")
         visible_layers = set(visible_layers)
         with self.lock:
+            status = stream.pose(reset) if stream else None
+            revision = stream.revision if stream else None
+            if stream and revision == since and not reset:
+                return dict(status=status, revision=revision)
             qpos = self.data.qpos
-            qpos[:] = self.rest
+            qpos[:] = stream.fit.target if stream else self.rest
             for name, value in angles.items():
                 if name not in self.addresses or type(value) not in (int, float) or not np.isfinite(value):
                     raise ValueError(f"Invalid angle for joint {name}")
                 address, lo, hi = self.addresses[name]
                 qpos[address] = np.clip(np.deg2rad(value), lo, hi)
             apply_joint_couplings(self.model, qpos)
-            mj.mj_forward(self.model, self.data)
+            mj.mj_forward(self.render_model, self.data)
+            if stream:
+                stream.fit.head.render(self.render_model, self.data)
+                # Rotate render coordinates only. The next forward pass rebuilds them.
+                rotation = stream.fit.rotation
+                pivot = self.data.body("sacrum").xpos.copy()
+                for points in (self.data.geom_xpos, self.data.xpos, self.data.wrap_xpos.reshape(-1, 3)):
+                    points[:] = (points - pivot) @ rotation.T + pivot
+                for matrices in (self.data.geom_xmat, self.data.xmat):
+                    frames = matrices.reshape(-1, 3, 3)
+                    frames[:] = rotation @ frames
             transforms = {name: self.exo.pose(self.data.geom_xpos[i] * 1000, self.data.geom_xmat[i]).tolist()
                           for name, i in self.geoms.items()}
             if "Avatar skin" in visible_layers:
                 transforms.update({name: self.exo.pose(self.data.xpos[i] * 1000, self.data.xmat[i]).tolist()
                                    for name, i in self.skin.items()})
-            paths = {name: self.exo.line_points(self.data, i, count).ravel().tolist()
-                     for name, (i, count, layers) in self.tendons.items()
-                     if layers & visible_layers and self.data.ten_wrapnum[i] >= 2}
-        return dict(poses=transforms, paths=paths)
+            paths = live_paths(self.data, self.tendons, visible_layers)
+            midline = float(self.data.body("sacrum").xpos[0] * 1000) if self.skin else None
+        return dict(poses=transforms, paths=paths, status=status, centerX=midline, revision=revision)
 
 
 def renderer_with_studio_hooks():
     renderer = (VIEWER / "viewer.js").read_text(encoding="utf-8")
     edits = (
+        ('gl.clearColor(.063, .094, .137, 1);', 'gl.clearColor(30/255, 30/255, 30/255, 1);'),
+        ('status("Added " + file.name',
+         'if (skin) $("skinDepth").checked = true;\n'
+         '      fit(); $("modelResult").textContent = "Attached " + file.name; status("Added " + file.name'),
+        ('status("Select an STL file first.", true);', '$("modelResult").textContent = "Select an STL file first.";'),
+        ('\n      status(error.message, true);', '\n      $("modelResult").textContent = error.message;'),
+        ('const vertices = stl(await file.arrayBuffer(), units);',
+         'if (file.size > 32 * 1024 * 1024) throw Error("STL limit is 32 MiB.");\n'
+         '      const vertices = stl(await file.arrayBuffer(), units);'),
         ('    uniform mat4 pose;', '    layout(location=2) in vec3 surfaceColor;\n'
          '    out vec3 electrodeColor;\n    uniform mat4 pose;'),
         ('      n = camera * mat3(pose) * normal;', '      n = camera * mat3(pose) * normal;\n'
          '      electrodeColor = surfaceColor;'),
         ('    uniform vec3 color;', '    uniform vec3 color;\n    uniform bool colored;\n    in vec3 electrodeColor;'),
-        ('      pixel = vec4(color * light, opacity);', '      pixel = vec4((colored ? electrodeColor : color) * light, opacity);'),
-        ('"opacity", "lines"]', '"opacity", "lines", "colored"]'),
+        ('    out vec4 pixel;', (UI / "garment.glsl").read_text(encoding="utf-8") + '\n    out vec4 pixel;'),
+        ('      pixel = vec4(color * light, opacity);',
+         '      vec3 tint = dressed ? surfaceTint(electrodeColor, color) : (colored ? electrodeColor : color);\n'
+         '      pixel = vec4(tint * light, opacity);'),
+        ('"opacity", "lines"]', '"opacity", "lines", "colored", "dressed"]'),
+        ('const opacityOf = name => layers.get(name).checkbox.checked',
+         'const opacityOf = name => regionVisible(name) && layers.get(name).checkbox.checked'),
+        ('const opacity = opacityOf(path.layer);',
+         'if (!regionVisible(pathRegions.get(path.id))) continue;\n      const opacity = opacityOf(path.layer);'),
         ('const poses = new Map();', 'if (livePose) return livePose.poses;\n    const poses = new Map();'),
         ('checkbox.checked = !hiddenByDefault.has(name);',
          'checkbox.checked = !hiddenByDefault.has(name) && !isOptionalAnatomy(name);'),
@@ -284,6 +360,13 @@ def renderer_with_studio_hooks():
          '    for (const part of anatomyParts(bracket(scene.times, time), poses)) {\n'
          '      for (const corner of part.bounds) include(corner);\n    }\n'
          '    if (Number.isFinite(lo[0])) {'),
+        ('      center = lo.map((v, i) => (v + hi[i]) / 2);',
+         '      center = lo.map((v, i) => (v + hi[i]) / 2);\n'
+         '      const midline = livePose?.centerX ?? poses.get("skin/sacrum")?.[12];\n'
+         '      if (skin?.material && Number.isFinite(midline)) {\n'
+         '        const half = Math.max(hi[0] - midline, midline - lo[0]);\n'
+         '        center[0] = midline; lo[0] = midline - half; hi[0] = midline + half;\n'
+         '      }'),
         ('    const opaque = [], transparent = [];', '    const opaque = [], transparent = [];\n    let skinPass;'),
         ('    if (playing) requestDraw();', '    if (skinPass) drawSkinOverlay(skinPass);\n'
          '    if (sleeveVisible()) drawSleeve(frame);\n    motionStatus(frame);\n    if (playing) requestDraw();'),
@@ -309,6 +392,12 @@ def renderer_with_studio_hooks():
   let sleeve = null;
   let quality = null;
   let muscleGroups = new Map();
+  const pathRegions = new Map();
+  const regions = ["Head and neck", "Torso", "Arms", "Legs"];
+  const hiddenRegions = new Set();
+  const regionVisible = name => !hiddenRegions.has(name) &&
+    !(hiddenRegions.has("Arms") && ["Right arm and hand", "Left arm and hand"].includes(name));
+  const garment = StudioGarment.create(gl, requestDraw);
   const sleeveBuffer = gl.createBuffer();
   const anatomyBuffers = new Map();
   const layerPreferences = new Map();
@@ -330,6 +419,7 @@ def renderer_with_studio_hooks():
     // Blend exactly the front skin surface over the internal layers. A skin-only
     // depth pass prevents overlapping parts of the avatar from doubling the alpha.
     bind(part.buffer);
+    if (skin.material) garment.bind(uniforms.dressed);
     gl.enable(gl.CULL_FACE);
     gl.uniform1i(uniforms.lines, 0);
     gl.uniformMatrix4fv(uniforms.pose, false, identity);
@@ -337,22 +427,19 @@ def renderer_with_studio_hooks():
     const opacity = opacityOf(part.layer);
     const inspectDepth = $("skinDepth").checked;
     gl.uniform1f(uniforms.opacity, opacity);
-    if (inspectDepth && opacity) {
-      gl.depthMask(false);
-      gl.drawArrays(gl.TRIANGLES, 0, part.count);
-      gl.depthMask(true);
-    }
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(true);
+    if (!inspectDepth) gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.colorMask(false, false, false, false);
     gl.drawArrays(gl.TRIANGLES, 0, part.count);
     gl.colorMask(true, true, true, true);
-    if (opacity && !inspectDepth) {
+    if (opacity) {
       gl.depthMask(false);
       gl.depthFunc(gl.EQUAL);
       gl.drawArrays(gl.TRIANGLES, 0, part.count);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
     }
+    if (skin.material) garment.unbind(uniforms.dressed);
     gl.disable(gl.CULL_FACE);
   }
 
@@ -393,14 +480,19 @@ def renderer_with_studio_hooks():
     const parts = [];
     const wantsSkin = skin && (opacityOf(AnatomyGeometry.skinLayer) || sleeveVisible());
     let armEnvelope = null;
+    const contours = wantsSkin && skin.profile === "makehuman-male-v1" ? new Map() : null;
     for (const [name, group] of muscleGroups) {
+      if (!regionVisible(pathRegions.get(group.paths[0].id))) continue;
       const visible = opacityOf(name);
-      const fitArm = wantsSkin && name === "Arm muscle volumes";
-      if (!visible && !fitArm) continue;
+      const fitArm = wantsSkin && !skin.material && name === "Arm muscle volumes";
+      if (!visible && !fitArm && !contours) continue;
       const used = {belly: 0, tendons: 0};
       for (const path of group.paths) {
-        AnatomyGeometry.appendMuscle(group.vertices, group.tendons, used, path,
-          AnatomyGeometry.pathPoints(path, frame, livePose));
+        const contour = contours && path.contour;
+        if (!visible && !fitArm && !contour) continue;
+        if (contour && !contours.has(contour)) contours.set(contour, []);
+        AnatomyGeometry.appendMuscle(visible || fitArm ? group.vertices : null, group.tendons, used, path,
+          AnatomyGeometry.pathPoints(path, frame, livePose), contour ? contours.get(contour) : null);
       }
       if (fitArm) armEnvelope = group.vertices.subarray(0, used.belly);
       if (visible && used.belly) parts.push(anatomyPart(name, [.74, .265, .235], group.vertices, used.belly));
@@ -409,8 +501,8 @@ def renderer_with_studio_hooks():
       }
     }
     if (wantsSkin) {
-      const surface = AnatomyGeometry.skinVertices(skin, poses, armEnvelope);
-      if (surface) parts.push(anatomyPart(AnatomyGeometry.skinLayer, [.84, .62, .50], surface, surface.length));
+      const surface = AnatomyGeometry.skinVertices(skin, poses, armEnvelope, contours);
+      if (surface?.length) parts.push(anatomyPart(AnatomyGeometry.skinLayer, [.84, .62, .50], surface, surface.length));
     }
     return parts;
   }
@@ -471,8 +563,14 @@ def renderer_with_studio_hooks():
     livePose = skin = sleeve = null;
     avatarForms = new Map();
     muscleGroups = new Map();
+    pathRegions.clear();
+    hiddenRegions.clear();
     install(raw);
+    for (const path of raw.paths) {
+      pathRegions.set(path.id, {Arm: "Arms", Leg: "Legs", Torso: "Torso"}[path.region]);
+    }
     skin = raw.skin ? AnatomyGeometry.decodeSkin(raw.skin) : null;
+    if (skin?.material) garment.filter(skin, regions.map(regionVisible));
     quality = raw.motionQuality || null;
     $("motionStatus").hidden = !quality;
     $("motionStatus").textContent = "";
@@ -515,6 +613,7 @@ def renderer_with_studio_hooks():
       const name = muscle.muscle;
       path.muscle = name;
       path.profile = muscle.profile;
+      path.contour = muscle.contour;
       path.neutralLengthMm = muscle.neutralLengthMm;
       if (!muscleGroups.has(name)) muscleGroups.set(name, {paths: []});
       muscleGroups.get(name).paths.push(path);
@@ -539,9 +638,42 @@ def renderer_with_studio_hooks():
 
   window.poseRenderer = {
     install: installAnatomy,
+    switchSkin(raw) {
+      const next = AnatomyGeometry.decodeSkin(raw);
+      garment.filter(next, regions.map(regionVisible));
+      skin = next;
+      requestDraw();
+    },
+    regions(visible) {
+      hiddenRegions.clear();
+      regions.forEach((name, i) => { if (!visible[i]) hiddenRegions.add(name); });
+      if (skin?.material) garment.filter(skin, visible);
+      fit();
+    },
+    display(preset) {
+      for (const [name, {checkbox, opacity}] of layers) {
+        if (name === "Tracked landmarks") continue;
+        const muscle = muscleGroups.has(name);
+        const path = name.endsWith("tendon paths");
+        checkbox.checked = preset === "skin" ? name === AnatomyGeometry.skinLayer :
+          name !== AnatomyGeometry.skinLayer && (muscle ? ["muscles", "combined"].includes(preset) :
+          path ? ["paths", "combined"].includes(preset) : true);
+        opacity.value = muscle && preset === "combined" ? .48 : 1;
+        if (name === AnatomyGeometry.skinLayer) {
+          if (preset === "alignment") {
+            checkbox.checked = true;
+            opacity.value = .35;
+          }
+          opacity.dispatchEvent(new Event("input"));
+        }
+      }
+      requestDraw();
+    },
     play() { setPlaying(true); },
     pose(frame) {
+      const first = !livePose;
       livePose = {...frame, poses: new Map(Object.entries(frame.poses).map(([id, p]) => [id, fromPose(...p)]))};
+      if (first) fit();
       requestDraw();
     },
     pause() { setPlaying(false); },
@@ -551,26 +683,132 @@ def renderer_with_studio_hooks():
 """
 
 
-def serve(port, body_replay, hand_clip, arm_clips=None, skin_path=None, avatar_profile="male"):
+def movement_scene(source, live):
+    """Bake bounded, named joint samples without changing the live pose."""
+    from setup_makehuman import resources
+
+    rows = csv.reader(source.splitlines(), strict=True)
+    columns = [key.strip() for key in next(rows, [])]
+    if len(columns) < 2 or columns[0] != "time_s" or len(set(columns)) != len(columns):
+        raise ValueError("Start with time_s and unique joint names in the header.")
+    for name in columns[1:]:
+        if name not in live.addresses:
+            raise ValueError(f"Unknown joint: {name}")
+    times, poses = [], []
+    for line, values in enumerate(rows, 2):
+        if len(poses) >= 240:
+            raise ValueError("CSV supports up to 240 keyframes.")
+        if len(values) != len(columns):
+            raise ValueError(f"Missing or extra values on line {line}.")
+        t, *angles = map(float, values)
+        if not np.isfinite(t) or (not times and t != 0) or (times and round(t, 6) <= times[-1]):
+            raise ValueError("Times must start at zero and increase in seconds.")
+        pose = live.rest.copy()
+        for name, value in zip(columns[1:], angles, strict=True):
+            address, lo, hi = live.addresses[name]
+            angle = np.deg2rad(value)
+            if not lo - 1e-6 <= angle <= hi + 1e-6:
+                raise ValueError(f"{name} outside joint limits on line {line}.")
+            pose[address] = np.clip(angle, lo, hi)
+        times.append(round(t, 6))
+        poses.append(pose)
+    if len(times) < 2:
+        raise ValueError("Include at least two keyframes.")
+    data = mj.MjData(live.render_model)
+
+    def apply_frame(index, _time):
+        data.qpos[:] = poses[index]
+        apply_joint_couplings(live.model, data.qpos)
+        mj.mj_forward(live.render_model, data)
+
+    result = capture_scene(live.render_model, data, np.array(times), apply_frame,
+                           description="Imported joint angles in degrees", camera=CAMERA,
+                           studio_layers=True, male_root=resources(), path_samples=12)
+    result["model"] = live.model_name
+    result["proportions"] = live.proportions
+    return result
+
+
+def studio_script():
+    # Serve the dependencies together so a partial startup cannot leave a
+    # WebView with only the controls or only the renderer installed.
+    return b"\n;\n".join([
+        (UI / "settings.js").read_bytes(), (VIEWER / "scene.js").read_bytes(),
+        (UI / "anatomy.js").read_bytes(), (UI / "garment.js").read_bytes(),
+        renderer_with_studio_hooks().encode(), (UI / "avatars.js").read_bytes(), (UI / "studio.js").read_bytes(),
+    ])
+
+
+class StudioServer(ThreadingHTTPServer):
+    request_queue_size = 32
+
+
+def serve(port, body_replay, hand_clip, arm_clips=None, skin_path=None, avatar_profile="male",
+          stream_port=None, ready=None):
     if body_replay is None:
         scene = upper_body_scene(skin_path, avatar_profile)
         upper = encode_scene(scene)
     else:
         upper, scene = load_upper_replay(body_replay)
     live = LiveUpperBody(scene)
+    from pose_stream import BodyStream
+    connection_lock, import_lock = Lock(), Lock()
+    stream = None
+    connection_error = ""
+    library = StudioLibrary()
+
+    def preferences():
+        try:
+            return library.snapshot()
+        except ValueError as error:
+            return dict(avatars=[], selected="default", port=5011, enabled=None, error=str(error))
+
+    saved = preferences()
+    if stream_port is SAVED_STREAM:
+        stream_port = None if saved["enabled"] is False else saved["port"]
+    last_port = stream_port or saved["port"]
+
+    def connect(value, *, persist=True):
+        nonlocal stream, stream_port, last_port, connection_error
+        if value is not None and (type(value) is not int or not 1024 <= value <= 65535):
+            raise ValueError("Choose a UDP port from 1024 to 65535.")
+        with connection_lock:
+            replacement = stream
+            if value != stream_port or not stream:
+                try:
+                    replacement = BodyStream(value, live.model) if value else None
+                except OSError as error:
+                    raise ValueError(f"Cannot open UDP {value}. Check whether the port is in use.") from error
+            if persist:
+                try:
+                    library.save_connection(value, last_port)
+                except ValueError:
+                    if replacement is not stream and replacement:
+                        replacement.sock.close()
+                    raise
+            if stream and replacement is not stream:
+                stream.sock.close()
+            stream, stream_port = replacement, value
+            last_port = value or last_port
+            connection_error = ""
+            return {"streamPort": stream_port, "mavis": stream_port}
+
+    try:
+        connect(stream_port, persist=False)
+    except ValueError as error:
+        connection_error = str(error)
+        stream_port = None
     pages = {
         "/": ("text/html; charset=utf-8", (UI / "index.html").read_bytes(), None),
-        "/studio.css": ("text/css", (UI / "studio.css").read_bytes(), None),
-        "/studio.js": ("text/javascript", (UI / "studio.js").read_bytes(), None),
-        "/viewer.css": ("text/css", (VIEWER / "viewer.css").read_bytes(), None),
-        "/scene.js": ("text/javascript", (VIEWER / "scene.js").read_bytes(), None),
-        "/anatomy.js": ("text/javascript", (UI / "anatomy.js").read_bytes(), None),
-        "/renderer.js": ("text/javascript", renderer_with_studio_hooks().encode(), None),
+        "/studio.css": ("text/css", (VIEWER / "viewer.css").read_bytes() + b"\n" +
+                        (UI / "studio.css").read_bytes(), None),
+        "/studio.js": ("text/javascript", studio_script(), None),
+        "/example.csv": ("text/csv", b"time_s,elbow_flexion_r,elbow_flexion_l\n0,10,10\n1,90,10\n2,10,90\n3,10,10\n", None),
         "/api/body": ("application/json", upper, "gzip"),
-        "/api/controls": ("application/json", json.dumps(
-            dict(sides=live.controls, hand=hand_clip is not None, arm="arm" in (arm_clips or {}),
-                 full="full" in (arm_clips or {}), avatar=avatar_profile)).encode(), None),
     }
+    logo = Path(__file__).resolve().parents[2] / "MindRove-EMG/nml/assets/NML_logo.png"
+    if logo.is_file():
+        pages["/lab-logo.png"] = ("image/png", logo.read_bytes(), None)
     if hand_clip is not None:
         pages["/api/hand"] = ("application/json", hand_clip, "gzip")
     for name, clip in (arm_clips or {}).items():
@@ -595,6 +833,14 @@ def serve(port, body_replay, hand_clip, arm_clips=None, skin_path=None, avatar_p
             self.wfile.write(data)
 
         def do_GET(self):
+            if self.headers.get("Host") in hosts and self.path == "/api/controls":
+                controls = dict(sides=live.controls, hand=hand_clip is not None, arm="arm" in (arm_clips or {}),
+                                full="full" in (arm_clips or {}), avatar=avatar_profile,
+                                streamPort=stream_port, mavis=stream_port,
+                                connectionError=connection_error, lastPort=last_port,
+                                library=preferences())
+                self.send_bytes("application/json", json.dumps(controls).encode())
+                return
             if self.headers.get("Host") not in hosts or self.path not in pages:
                 self.send_error(404)
                 return
@@ -602,32 +848,91 @@ def serve(port, body_replay, hand_clip, arm_clips=None, skin_path=None, avatar_p
 
         def do_POST(self):
             host = self.headers.get("Host")
-            if (host not in hosts or self.path != "/api/pose"
+            if (host not in hosts or self.path not in ("/api/pose", "/api/connection", "/api/movement",
+                                                       "/api/avatar", "/api/library")
+                    or (self.path != "/api/pose" and self.headers.get("Origin") != f"http://{host}")
                     or self.headers.get("Origin") not in (None, f"http://{host}")):
                 self.send_error(403)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 16384:
+                limits = {"/api/movement": 262144, "/api/avatar": 64 << 20}
+                if not 0 < size <= limits.get(self.path, 16384):
                     raise ValueError("Invalid request length")
-                body = json.loads(self.rfile.read(size))
-                frame = live.pose(body["angles"], body.get("layers", []))
+                payload = self.rfile.read(size)
+                if self.path == "/api/library":
+                    request = json.loads(payload)
+                    action, key = request["action"], request["id"]
+                    if not isinstance(key, str):
+                        raise ValueError("Invalid avatar id.")
+                    if action in ("select", "remove"):
+                        if action == "remove":
+                            library.remove(key)
+                        else:
+                            library.select(key)
+                        self.send_bytes("application/json", b"{}")
+                        return
+                    if action != "load":
+                        raise ValueError("Unknown avatar action.")
+                    payload = library.read(key)
+                if self.path in ("/api/movement", "/api/avatar", "/api/library"):
+                    if not import_lock.acquire(blocking=False):
+                        raise ValueError("Another file is loading. Please try again.")
+                    try:
+                        if self.path != "/api/movement":
+                            from anatomy_rig import import_avatar
+                            if live.model_name != MODELS["full"]:
+                                raise ValueError("Start the full-body studio to load a humanoid.")
+                            avatar = import_avatar(payload, live.render_model, live.exo.pack)
+                            if self.path == "/api/avatar":
+                                name = unquote(self.headers.get("X-Avatar-Name", "Avatar"))
+                                avatar["entry"] = library.store(name, payload)
+                            with live.lock:
+                                live.skin.update({k: live.model.body(k[5:]).id for k in avatar["tracks"]})
+                            clip = encode_scene(avatar)
+                        else:
+                            clip = encode_scene(movement_scene(payload.decode("utf-8-sig"), live))
+                    finally:
+                        import_lock.release()
+                    self.send_bytes("application/json", clip, "gzip")
+                    return
+                body = json.loads(payload)
+                if self.path == "/api/connection":
+                    frame = connect(body["streamPort"] if "streamPort" in body else body["mavis"])
+                elif body.get("stream"):
+                    with connection_lock:
+                        if not stream:
+                            raise ValueError("Stream disconnected. Open Settings to reconnect.")
+                        frame = live.pose({}, body.get("layers", []), stream, body.get("reset") is True,
+                                          body.get("since"))
+                        frame["receiver"] = stream.diagnostics()
+                        frame["streamPort"] = frame["mavis"] = stream_port
+                else:
+                    frame = live.pose(body["angles"], body.get("layers", []))
                 result = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode()
-            except (ValueError, TypeError, KeyError, AttributeError) as error:
+            except (ValueError, TypeError, KeyError, AttributeError, csv.Error, RuntimeError,
+                    IndexError, OverflowError, RecursionError) as error:
                 self.send_bytes("application/json", json.dumps({"error": str(error)}).encode(), status=400)
                 return
             self.send_bytes("application/json", result)
 
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+    with StudioServer(("127.0.0.1", port), Handler) as server:
         print(f"Pose Studio is ready at http://127.0.0.1:{port}/", flush=True)
-        server.serve_forever()
+        try:
+            if ready is None:
+                server.serve_forever()
+            else:
+                ready(server)
+        finally:
+            if stream:
+                stream.sock.close()
 
 
-def main():
+def main(argv=None, ready=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--body-replay", type=Path, help="Optional previously exported upper-body replay")
-    parser.add_argument("--skin-avatar", type=Path, help="Path to the local rigged MyoVerse avatar GLB")
-    parser.add_argument("--avatar-profile", choices=("male", "female"), default="male")
+    parser.add_argument("--skin-avatar", type=Path, help="Arm-only GLB source for hand and sleeve replays")
+    parser.add_argument("--avatar-profile", choices=("male", "female"), default="male", help=argparse.SUPPRESS)
     parser.add_argument("--recording", type=Path, help="Optional landmark orientation NPZ for recorded hand playback")
     parser.add_argument("--arm-recording", type=Path, help="Optional synchronized arm and hand landmark clip NPZ")
     parser.add_argument("--full-recording", type=Path, help="Optional full take with tracking gaps marked")
@@ -640,7 +945,11 @@ def main():
     parser.add_argument("--sleeve-roll-deg", type=float, help="Override rotation from the brachioradialis strip anchor")
     parser.add_argument("--trial", default="114", help="Recorded hand trial ID")
     parser.add_argument("--port", type=int, default=8765)
-    args = parser.parse_args()
+    parser.add_argument("--stream", "--mavis", dest="stream_port", type=int, nargs="?", const=SAVED_STREAM, metavar="UDP_PORT",
+                        help="Restore the saved UDP listener (initially 5011), or override its port for this run")
+    args = parser.parse_args(argv)
+    if args.stream_port is not None and args.stream_port is not SAVED_STREAM and not 1024 <= args.stream_port <= 65535:
+        parser.error("Use a UDP port between 1024 and 65535")
     if not 1024 <= args.port <= 65535:
         parser.error("Use a loopback port between 1024 and 65535")
     skin = args.skin_avatar or (DEFAULT_AVATAR if DEFAULT_AVATAR.is_file() else None)
@@ -689,7 +998,7 @@ def main():
                                         args.avatar_profile)
     if args.full_scene:
         arm["full"] = args.full_scene.read_bytes()
-    serve(args.port, args.body_replay, hand, arm, skin, args.avatar_profile)
+    serve(args.port, args.body_replay, hand, arm, skin, args.avatar_profile, args.stream_port, ready)
 
 
 if __name__ == "__main__":

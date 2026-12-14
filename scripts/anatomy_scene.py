@@ -22,7 +22,7 @@ def mesh_layer(model, geom):
     body = model.body(model.geom_bodyid[geom]).name
     if any(text in name for text in ("hat_skull", "hat_jaw", "hat_cervical")):
         return "Head and neck", [.90, .85, .73]
-    if any(text in body for text in ("femur", "tibia", "talus", "calcaneus", "toes", "patella")):
+    if any(text in body for text in ("femur", "tibia", "talus", "calcn", "calcaneus", "toes", "patella", "pelvis")):
         return "Legs", [.77, .83, .88]
     if body.endswith("_r"):
         return "Right arm and hand", [.66, .82, .92]
@@ -61,7 +61,7 @@ def tendon_regions(model, tendon):
 
 def capture_scene(model, data, times, apply_frame, *, description, camera, include_tendons=True,
                   overlay=None, include_mesh=None, studio_layers=False, skin_path=None, sleeve=None,
-                  avatar_profile="male", path_samples=None):
+                  avatar_profile="male", path_samples=None, male_root=None):
     exo = load_exo_helpers()
     apply_frame(0, times[0])
     vertices, parts, mesh_ids, mesh_tracks = [], [], [], []
@@ -88,7 +88,7 @@ def capture_scene(model, data, times, apply_frame, *, description, camera, inclu
 
     tendon_ids = np.flatnonzero(data.ten_wrapnum >= 2) if include_tendons else ()
     if studio_layers:
-        from anatomy_muscles import muscle_profile
+        from anatomy_muscles import muscle_profile, surface_contour
 
         neutral = mj.MjData(model)
         mj.mj_forward(model, neutral)
@@ -100,12 +100,18 @@ def capture_scene(model, data, times, apply_frame, *, description, camera, inclu
             & (model.actuator_gaintype == mj.mjtGain.mjGAIN_MUSCLE), 0])
     skin = None
     body_tracks = {}
-    if skin_path is not None:
+    # The shared MyoVerse neck binding is defective in both avatar profiles.
+    # Keep only the arm geometry required for hand clips and sleeve projection.
+    if male_root is not None:
+        from male_surface import fit_male
+
+        skin, bindings = fit_male(model, male_root, exo.pack)
+    elif skin_path is not None and (include_mesh is not None or sleeve is not None):
         from anatomy_skin import fit_skin
 
-        skin, bindings = fit_skin(model, skin_path, exo.pack, arms_only=include_mesh is not None,
-                                  sleeve=sleeve, profile=avatar_profile, variants=studio_layers)
-        skin["profile"] = avatar_profile if include_mesh is None else "standard"
+        skin, bindings = fit_skin(model, skin_path, exo.pack, arms_only=True, sleeve=sleeve)
+        skin["profile"] = "standard"
+    if skin is not None:
         body_tracks = {name: (body, []) for name, body in bindings.items()}
     paths = {int(i): [] for i in tendon_ids}
     sample_count = path_samples or (24 if studio_layers else 16)
@@ -130,12 +136,16 @@ def capture_scene(model, data, times, apply_frame, *, description, camera, inclu
         layer = "Arm tendon paths" if name.endswith(("_r", "_l")) else "Other tendon paths"
         path = dict(id=name, layer=layer, count=sample_count, color=[.72, .28, .43], values=exo.pack(track))
         if studio_layers:
+            path["region"] = regions[i]
             path["layer"] = f"{regions[i]} musculotendon paths" if i in muscle_tendons else "Passive tendon paths"
             path["color"] = [.90, .65, .49] if i in muscle_tendons else [.73, .76, .92]
             if i in muscle_tendons:
                 path["muscle"] = f"{regions[i]} muscle volumes"
                 neutral_length = float(neutral.ten_length[i])
                 path["profile"] = muscle_profile(name, regions[i], neutral_length)
+                contour = surface_contour(name, regions[i])
+                if male_root is not None and contour:
+                    path["contour"] = contour
                 path["neutralLengthMm"] = neutral_length * 1000
         tendon_paths.append(path)
     for name, path in (overlay or {}).items():

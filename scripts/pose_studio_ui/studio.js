@@ -10,10 +10,28 @@ let generation = 0;
 let ready = false;
 let sending = false;
 let dirty = false;
+let display = "skin";
+
+function showRegions() {
+  const boxes = [...get("regions").querySelectorAll("input")];
+  window.poseRenderer.regions(boxes.map(box => box.checked));
+}
+
+function chooseDisplay(preset) {
+  display = preset;
+  for (const button of get("displays").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.display === preset));
+  }
+  if (preset) window.poseRenderer.display(preset);
+  if (mode === "pose") queuePose();
+}
 
 async function json(url, options) {
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error(`Pose Studio request failed (${response.status}).`);
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.error || `Pose Studio request failed (${response.status}).`);
+  }
   return response.json();
 }
 
@@ -32,23 +50,45 @@ function clip(name) {
   return clips.get(name);
 }
 
-async function show(next) {
+async function show(next, force = false) {
+  if (!force && ready && next === mode && next !== "playback") return;
   const selected = ++generation;
   mode = next;
   ready = false;
   window.poseRenderer.pause();
   get("playbackPanel").hidden = mode !== "playback";
   get("posePanel").hidden = mode !== "pose";
+  get("neutral").hidden = mode !== "stream";
+  get("streamMode").setAttribute("aria-pressed", String(mode === "stream"));
   get("playbackMode").setAttribute("aria-pressed", String(mode === "playback"));
   get("poseMode").setAttribute("aria-pressed", String(mode === "pose"));
   status("Loading motion");
   try {
-    const scene = await clip(mode === "pose" ? "body" : get("clip").value);
+    const scene = await clip(mode === "playback" ? get("clip").value : "body");
     if (generation !== selected) return;
     const recordedArm = mode === "playback" && ["arm", "arm-raw", "full"].includes(get("clip").value);
-    window.poseRenderer.install(scene, recordedArm);
+    // Pre-baked replays can also carry the retired head and neck binding.
+    const upper = mode !== "playback" || get("clip").value === "body" || scene.jointClip;
+    activeBodyScene = upper ? scene : null;
+    const surface = upper ? selectedSurface(scene) : null;
+    nameSurface(surface);
+    const retired = scene.skin?.profile !== "makehuman-male-v1" &&
+      scene.skin?.tracks.some(track => ["skin/neck", "skin/head"].includes(track));
+    window.poseRenderer.install(surface ? {...scene, skin: surface} : retired ? {...scene, skin:null} : scene, recordedArm);
+    get("displayGroup").hidden = !upper;
+    get("source").textContent = mode === "stream" ? "Streamed · UDP " + configuration.streamPort :
+      mode === "pose" ? "Manual pose" : get("clip").selectedOptions[0].textContent;
+    get("displays").hidden = !upper;
+    if (upper) chooseDisplay(!surface && ["skin", "alignment"].includes(display) ? "muscles" : display);
+    get("regions").hidden = !upper || scene.model !== "myofullbody";
+    if (!get("regions").hidden) showRegions();
     ready = true;
-    if (mode === "pose") {
+    if (mode === "stream") {
+      get("view").value = "dorsal";
+      get("view").dispatchEvent(new Event("change"));
+      get("description").textContent = `UDP ${configuration.streamPort} · Send calibrated body and hand landmarks. Face forward with shoulders and hips or ears visible, then set neutral.`;
+      followStream(selected);
+    } else if (mode === "pose") {
       get("description").textContent = "Live MyoSim joint poses. Edit either arm using angles in degrees.";
       queuePose();
     } else if (recordedArm) {
@@ -56,6 +96,48 @@ async function show(next) {
     }
   } catch (error) {
     if (generation === selected) status(error.message, true);
+  }
+}
+
+let resetNeutral = false;
+async function followStream(selected) {
+  let revision, previousLayers;
+  while (selected === generation) {
+    const start = performance.now();
+    const reset = resetNeutral;
+    resetNeutral = false;
+    try {
+      const layers = window.poseRenderer.visibleAnatomy();
+      const key = JSON.stringify(layers);
+      const since = key === previousLayers && !reset ? revision : undefined;
+      const frame = await json("/api/pose", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({stream: true, reset, layers, since}),
+      });
+      if (selected !== generation) return;
+      if (frame.streamPort !== configuration.streamPort) {
+        connectionState(frame.streamPort);
+        get("source").textContent = "Streamed · UDP " + frame.streamPort;
+        get("description").textContent = "Match the sender’s UDP port and set neutral while facing forward.";
+      }
+      if (frame.poses) {
+        window.poseRenderer.pose(frame);
+        revision = frame.revision;
+        previousLayers = key;
+      }
+      if (get("status").textContent !== frame.status) status(frame.status);
+      const interval = /^(Waiting|Stream paused)/.test(frame.status) ? 150 : 33;
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, interval - (performance.now() - start))));
+    } catch (error) {
+      if (selected === generation && error.message.startsWith("Stream disconnected")) {
+        connectionState(null);
+        await show("pose");
+        return;
+      }
+      if (selected === generation) status(error.message, true);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
   }
 }
 
@@ -146,14 +228,30 @@ async function initialize() {
     document.title = "Full replay · MyoSim Pose Studio";
   }
   resetPose();
+  setupSettings();
+  await setupAvatars();
   get("playbackMode").onclick = () => show("playback");
   get("poseMode").onclick = () => show("pose");
   get("clip").onchange = () => show("playback");
   get("side").onchange = populateControls;
   get("resetPose").onclick = resetPose;
-  get("layers").addEventListener("change", () => { if (mode === "pose") queuePose(); });
+  for (const button of get("displays").querySelectorAll("button")) {
+    button.onclick = () => chooseDisplay(button.dataset.display);
+  }
+  get("layers").addEventListener("change", () => {
+    if (!get("displays").hidden) chooseDisplay(null);
+  });
   get("skinControls").addEventListener("change", () => { if (mode === "pose") queuePose(); });
-  await show("playback");
+  get("streamMode").hidden = !configuration.streamPort;
+  get("streamMode").onclick = () => show("stream");
+  get("neutral").onclick = () => { resetNeutral = true; };
+  get("regions").onchange = showRegions;
+  await show(configuration.streamPort ? "stream" : "playback");
+  if (configuration.connectionError || configuration.library.error) dashboardPage(true);
+  if (get("rigResult").dataset.error === "true") {
+    dashboardPage(true);
+    get("rigChoice").closest("details").open = true;
+  }
 }
 
 initialize().catch((error) => status(error.message, true));

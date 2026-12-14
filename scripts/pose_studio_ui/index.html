@@ -4,26 +4,50 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyoSim Pose Studio</title>
-  <link rel="stylesheet" href="viewer.css">
   <link rel="stylesheet" href="studio.css">
-  <script defer src="scene.js"></script>
-  <script defer src="anatomy.js"></script>
-  <script defer src="renderer.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
   <main>
     <aside>
-      <h1>MyoSim Pose Studio</h1>
-      <div class="tabs" aria-label="Studio mode">
+      <header><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="12" cy="4" r="2.3"/><path d="M3 7l9 3 9-3m-9 3v5l-5 7m5-7 5 7"/>
+      </svg><h1>Pose Studio</h1><span>MyoSim</span></header>
+      <fieldset id="session"><legend>Session</legend>
+      <div class="tabs" role="group" aria-label="Studio mode">
+        <button id="streamMode" hidden aria-pressed="false">Streamed</button>
+        <button id="poseMode" aria-pressed="false">Manual</button>
         <button id="playbackMode" aria-pressed="true">Playback</button>
-        <button id="poseMode" aria-pressed="false">Live pose</button>
       </div>
-      <p id="description" aria-live="polite">Loading anatomy</p>
+      <p id="status" role="status">Starting viewer…</p>
+      <button id="neutral" hidden>Set neutral head and torso</button>
+      </fieldset>
+      <nav aria-label="Dashboard controls">
+        <button id="liveTab" aria-controls="livePage" aria-pressed="true">Live</button>
+        <button id="settingsTab" aria-controls="settingsPage" aria-pressed="false">Settings</button>
+      </nav>
+      <div id="livePage" class="page">
+      <fieldset id="displayGroup"><legend>Anatomy</legend>
+      <div id="displays" class="tabs" role="group" aria-label="Anatomy display">
+        <button id="maleSkin" hidden data-display="skin">Skin · Male</button>
+        <button id="alignment" hidden data-display="alignment">Skin + skeleton</button>
+        <button data-display="bones">Skeleton</button>
+        <button data-display="muscles">Muscles</button>
+        <button data-display="paths">Tendon paths</button>
+        <button data-display="combined">Combined</button>
+      </div>
+      </fieldset>
+      <fieldset id="regions" hidden>
+        <legend>Body regions</legend>
+        <label><input type="checkbox" checked> Head &amp; neck</label>
+        <label><input type="checkbox" checked> Torso</label>
+        <label><input type="checkbox" checked> Arms</label>
+        <label><input type="checkbox" checked> Legs</label>
+      </fieldset>
       <div id="playbackPanel">
         <label>Clip
           <select id="clip">
-            <option value="body">Simulated arm and fingers</option>
+            <option value="body">Full body · arm and finger demo</option>
             <option value="hand" hidden>Recorded hand and wrist</option>
             <option value="arm" hidden>Recorded arm and fingers · 4 Hz</option>
             <option value="arm-raw" hidden>Recorded arm and fingers · raw input</option>
@@ -72,20 +96,69 @@
         </label>
         <div id="jointControls"></div>
       </div>
-      <label>Camera
-        <select id="view"><option value="orbit">Oblique</option><option value="dorsal">Front</option><option value="side">Side</option><option value="palmar">Back</option></select>
-      </label>
-      <button id="fit" disabled>Fit view</button>
+      <details><summary>Layer visibility and opacity</summary>
       <fieldset id="layers"><legend>Anatomy layers</legend></fieldset>
-      <p id="surfaceNote" hidden>The skin is generic. Muscle and tendon surfaces are illustrative.</p>
-      <p id="status" role="status"></p>
-      <div hidden>
-        <input id="open" type="file"><input id="stl" type="file"><select id="units"></select><select id="attach"></select>
-        <input id="x"><input id="y"><input id="z"><input id="rx"><input id="ry"><input id="rz">
-        <button id="addStl"></button><button id="clearStl"></button><ul id="stlList"></ul>
+      <p id="surfaceNote" hidden>Muscle and tendon surfaces are illustrative.</p>
+      </details>
+      <p id="description">Loading anatomy</p>
+      </div>
+      <div id="settingsPage" class="page" hidden>
+        <details name="setup" open><summary>Stream connection</summary>
+          <form id="connection">
+            <p id="endpoint"></p>
+            <label>UDP port on 127.0.0.1<input id="port" type="number" min="1024" max="65535" required value="5011"></label>
+            <div class="buttons"><button class="primary" id="applyPort">Connect</button>
+            <button id="disconnect" type="button">Disconnect</button></div>
+          </form>
+          <p id="connectionResult" role="status"></p>
+          <p>Use the same UDP port as your landmark sender. Pose Studio remembers the applied port and whether you disconnected.</p>
+        </details>
+        <details name="setup"><summary>Rigged avatars</summary>
+          <label>Active avatar<select id="rigChoice"><option value="default">Studio default</option></select></label>
+          <label>Humanoid file<input id="rigFile" type="file" accept=".glb,.vrm"></label>
+          <div class="buttons"><button class="primary" id="importRig">Import avatar</button>
+            <button id="removeRig" disabled>Remove</button></div>
+          <p id="rigResult" role="status"></p>
+          <p>Use a Mixamo GLB or VRM 0/1 in an A or T pose with a head, both legs and three bones per finger. Embed textures and use up to four skin weights per vertex.</p>
+          <p>Avatars are saved locally. The last selection opens automatically. Remove deletes only the saved copy.</p>
+        </details>
+        <details name="setup"><summary>Custom model</summary>
+          <label>STL mesh<input id="stl" type="file" accept=".stl"></label>
+          <label>Model units<select id="units"><option value="1">Millimetres</option><option value="10">Centimetres</option><option value="1000">Metres</option><option value="25.4">Inches</option></select></label>
+          <button id="standalone" class="primary">Open as standalone model</button>
+          <p>Or add the mesh to the current scene. Attach it to a tracked part to follow its motion.</p>
+          <label>Attach to<select id="attach"><option value="">World (fixed)</option></select></label>
+          <div class="coordinates">
+            <label>X (mm)<input type="number" id="x" value="0"></label>
+            <label>Y (mm)<input type="number" id="y" value="0"></label>
+            <label>Z (mm)<input type="number" id="z" value="0"></label>
+            <label>Roll (°)<input type="number" id="rx" value="0"></label>
+            <label>Pitch (°)<input type="number" id="ry" value="0"></label>
+            <label>Yaw (°)<input type="number" id="rz" value="0"></label>
+          </div>
+          <div class="buttons"><button id="addStl">Attach mesh</button><button id="clearStl">Clear meshes</button></div>
+          <ul id="stlList"></ul>
+          <p>Attachments clear when switching scenes or session modes.</p>
+          <p id="modelResult" role="status"></p>
+        </details>
+        <details name="setup"><summary>Movement and replay</summary>
+          <label>Movement file<input id="movement" type="file" accept=".csv,.json,.gz"></label>
+          <button id="importMovement" class="primary">Load into playback</button>
+          <p id="movementResult" role="status"></p>
+          <p>Use a Pose Studio v1 scene (.json or .json.gz) or a CSV with 2–240 keyframes. Start at zero seconds and use named joint angles in degrees.</p>
+          <div class="buttons"><button id="tryExample">Try example</button>
+          <a href="/example.csv" download="pose-studio-example.csv">Download CSV</a></div>
+          <details><summary>Available CSV joints</summary><div id="jointList"></div></details>
+        </details>
+        <p>STL meshes and movement clips clear when the viewer closes.</p>
+        <input id="open" type="file" hidden>
       </div>
     </aside>
     <section aria-label="3D anatomy">
+      <div class="toolbar"><strong>3D view</strong><span id="source"></span>
+        <select aria-label="Camera" id="view"><option value="orbit">Oblique</option><option value="dorsal">Front</option><option value="side">Side</option><option value="palmar">Back</option></select>
+        <button id="fit" disabled>Fit view</button>
+      </div>
       <canvas id="canvas" tabindex="0" aria-label="Interactive 3D anatomical model"></canvas>
       <p class="hint">Drag to orbit · scroll to zoom · right drag to pan</p>
     </section>

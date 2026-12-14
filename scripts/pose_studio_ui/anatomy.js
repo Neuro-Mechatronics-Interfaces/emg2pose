@@ -14,17 +14,19 @@ const AnatomyGeometry = (() => {
   }
   function decodeSkin(raw) {
     const {tracks} = raw;
-    const faces = floats(raw.faces), local = floats(raw.local), weight = floats(raw.weight), bone = floats(raw.bone);
+    const faces = floats(raw.faces), local = raw.local ? floats(raw.local) : null, weight = floats(raw.weight), bone = floats(raw.bone);
     const size = weight.length / 4;
     const inverse = raw.inverseFrames ? floats(raw.inverseFrames) : null;
     const rest = raw.restPoints ? floats(raw.restPoints) : null;
-    if (!size || !Number.isInteger(size) || local.length !== size * 12 || bone.length !== size * 4 ||
+    if (!size || !Number.isInteger(size) || (!inverse && local?.length !== size * 12) || bone.length !== size * 4 ||
         faces.length % 3 || !faces.every(i => Number.isInteger(i) && i >= 0 && i < size) ||
         !bone.every(i => Number.isInteger(i) && i >= 0 && i < tracks.length) ||
         (inverse && (inverse.length !== tracks.length * 16 || rest?.length !== size * 3))) {
       throw Error("Invalid avatar skin binding");
     }
-    return {tracks, faces, local, weight, bone, inverse, rest, positions: new Float32Array(size * 3),
+    return {profile: raw.profile, atlas: raw.atlas, material: raw.material && floats(raw.material),
+      regions: raw.regions && floats(raw.regions), allFaces: faces,
+      tracks, faces, local, weight, bone, inverse, rest, positions: new Float32Array(size * 3),
       normals: new Float32Array(size * 3), vertices: new Float32Array(faces.length * 6)};
   }
 
@@ -151,12 +153,74 @@ const AnatomyGeometry = (() => {
     for (let i = 0; i < positions.length; i++) positions[i] += deltaSkin[i];
   }
 
-  function skinVertices(skin, poses, armMuscleVertices) {
+  // Cache the affected vertices in material space. Only distances to the
+  // moving muscle bellies are evaluated again for each pose (millimetres).
+  function contourVertices(skin, name) {
+    skin.contourVertices ??= new Map();
+    if (skin.contourVertices.has(name)) return skin.contourVertices.get(name);
+    const index = skin.tracks.indexOf("skin/" + name);
+    const selected = [];
+    for (let i = 0; i < skin.positions.length; i += 3) {
+      let share = 0;
+      if (name === "waist") {
+        const z = skin.material[i + 2];
+        if (Math.abs(skin.material[i]) < 190 && z > 975 && z < 1245)
+          share = Math.min(1, (z - 975) / 70, (1245 - z) / 60);
+      } else {
+        for (let j = 4 * i / 3; j < 4 * i / 3 + 4; j++)
+          if (skin.bone[j] === index) share += skin.weight[j];
+      }
+      if (share > 0) selected.push([i, share]);
+    }
+    skin.contourVertices.set(name, selected);
+    return selected;
+  }
+
+  function shapeContours(skin, poses, contours) {
+    const p = skin.positions;
+    for (const [name, rings] of contours) {
+      if (!rings.length) continue;
+      const arm = name !== "waist";
+      const start = arm && poses.get("skin/" + name).slice(12, 15);
+      const axis = arm && delta(poses.get("skin/ulna_" + name.slice(-1)).slice(12, 15), start);
+      const length2 = arm && axis.reduce((s, v) => s + v * v, 0);
+      for (const [i, share] of contourVertices(skin, name)) {
+        let dx = 0, dy = 0, dz = 0, taper = share;
+        if (arm) {
+          dx = p[i] - start[0]; dy = p[i+1] - start[1]; dz = p[i+2] - start[2];
+          const t = (dx * axis[0] + dy * axis[1] + dz * axis[2]) / length2;
+          if (!(t > .13 && t < .94)) continue;
+          taper *= Math.sin(Math.PI * (t - .13) / .81) ** 2;
+          dx -= t * axis[0]; dy -= t * axis[1]; dz -= t * axis[2];
+        }
+        // Use the outermost contribution, avoiding double counting where
+        // multiple heads share one route. Taper smoothly toward both joints.
+        let lift = 0;
+        for (const [x, y, z, radius] of rings) {
+          const a = p[i] - x, b = p[i+1] - y, c = p[i+2] - z;
+          const d2 = a*a + b*b + c*c;
+          if (arm) {
+            const falloff = Math.max(0, 1 - d2 / (65 * 65));
+            lift = Math.max(lift, .55 * radius * falloff ** 2);
+          } else if (d2 < (radius + 5) ** 2) {
+            const clearance = radius + 5 - Math.sqrt(d2);
+            if (clearance > lift) { lift = clearance; dx = a; dy = b; dz = c; }
+          }
+        }
+        if (!lift) continue;
+        const scale = taper * lift / Math.max(1, Math.hypot(dx, dy, dz));
+        p[i] += dx * scale; p[i+1] += dy * scale; p[i+2] += dz * scale;
+      }
+    }
+  }
+
+  function skinVertices(skin, poses, armMuscleVertices, contours) {
     const {tracks, faces, positions, normals, vertices} = skin;
     const matrices = tracks.map(name => poses.get(name));
     if (matrices.some(matrix => !matrix)) return null;
     normals.fill(0);
     deformSkin(skin, matrices);
+    if (contours) shapeContours(skin, poses, contours);
     guardArmSkin(skin, poses, armMuscleVertices);
     for (let i = 0; i < faces.length; i += 3) {
       const a = faces[i] * 3, b = faces[i + 1] * 3, c = faces[i + 2] * 3;
@@ -277,7 +341,7 @@ const AnatomyGeometry = (() => {
     return start;
   }
 
-  function appendMuscle(belly, tendons, used, path, points) {
+  function appendMuscle(belly, tendons, used, path, points, contour) {
     if (!points) return;
     const point = t => {
       const at = t * (path.count - 1), lo = Math.floor(at), mix = at - lo;
@@ -292,10 +356,14 @@ const AnatomyGeometry = (() => {
     // Preserve the appearance of volume as the route shortens or lengthens.
     const width = radius * Math.min(1.16, Math.max(.86, Math.sqrt((path.neutralLengthMm || length) / length)));
     const cord = Math.min(2.4, Math.max(.75, radius * .15));
-    used.belly = appendTube(belly, used.belly, centers(a, b, bellyRings), t => {
+    const rings = centers(a, b, bellyRings);
+    const profile = t => {
       const phase = t < peak ? t / peak / 2 : .5 + (t - peak) / (1 - peak) / 2;
       return cord + (width - cord) * Math.sin(Math.PI * phase) ** .78;
-    }, thickness);
+    };
+    if (contour) rings.forEach((center, i) => contour.push([...center, profile(i / (bellyRings - 1))]));
+    if (!belly) return;
+    used.belly = appendTube(belly, used.belly, rings, profile, thickness);
     used.tendons = appendTube(tendons, used.tendons, centers(.014, a + .01, tendonRings),
       t => cord * (.62 + .38 * t), .88);
     used.tendons = appendTube(tendons, used.tendons, centers(b - .01, .989, tendonRings),

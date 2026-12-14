@@ -153,6 +153,88 @@ python scripts/live_myohand.py synthetic --model myoarm
 
 Enable **Show muscle and tendon paths** in the picker or pass `--muscles`. Enable **Color paths by estimated muscle use** or pass `--muscle-heat` to color paths from cool to warm as the model moves. The heat index uses smoothed pose derivatives and highlights tendons whose modeled pull aligns with the motion-related inverse-dynamics torque. It decays during a hold or after the stream stops. It is a unitless visualization. Measured temperature, muscle activation, and tendon force require separate evidence. The overlay works in both kinematic and dynamic view modes.
 
+### Pose Studio desktop and streamed landmarks
+
+On Windows, double-click **Run_Pose_Studio.bat** or run `pose-studio` in
+the activated project environment. Closing the desktop window releases the
+local HTTP and UDP ports. The window uses WebView2. For a browser-only session
+run `.\scripts\live_upper_body.ps1` and open [Pose Studio](http://127.0.0.1:8765/).
+Use one launcher at a time. Set `EMG2POSE_EXO_VIEWER` to the Exo folder containing
+`viewer.js` and `demo/export_myohand.py` if it isn't discovered automatically.
+
+For a new checkout, run these commands from the project root in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[studio]"
+.\.venv\Scripts\python.exe scripts/setup_makehuman.py
+.\.venv\Scripts\pose-studio.exe
+```
+
+**Skin · Male** uses the [MakeHuman CC0 graphical assets](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md).
+The setup script verifies the pinned files against `models/manifests/makehuman.json`
+and stores them in the sibling `External_Resources` folder. The fit averages
+the three adult male base targets and applies 35% of the athletic shape target.
+The full-body MyoSim composition includes the torso and both articulated arms.
+The shorts use a fitted surface material with a printed waistband. The logo
+comes from the sibling `MindRove-EMG/nml/assets/NML_logo.png` when available.
+No lab or third-party artwork is bundled in this repository.
+
+Use **Body regions** to isolate the head and neck, torso, arms or legs.
+Choose **Skin + skeleton** to check the fitted surface against the bones.
+**Fit view** uses the sacrum as the horizontal center for the male avatar.
+Enable **Inspect physical depth** and raise skin opacity to check for protruding
+bones. The surface is fitted in the reference pose and follows the same rig
+as the skeleton. Some intersections are possible during joint motion.
+**Muscles** shows illustrative muscle volumes on the skeleton and is the
+fallback when MakeHuman assets are absent.
+The male avatar uses the same animated biceps, triceps, oblique and abdominal
+routes as the muscle layer, even with muscles hidden. The waist tapers between
+the pelvis and lower ribs. Upper-arm fullness follows the modeled belly widths
+as the elbow bends. These are illustrative proportions, independent of measured
+EMG, strength or individual anatomy.
+Use **Skeleton** to inspect joints, **Tendon paths** to trace the modeled paths,
+or **Combined** to see the paths through translucent muscles. These controls
+also work in manual pose mode and the simulated full-body replay.
+
+Any compatible sender can stream one UTF-8 JSON packet per frame to
+`127.0.0.1:5011` by default. Use `schema` set to `rig_pose.v1`,
+`coordinate_space` set to `calibrated_world_meters`, `timestamp_clock` set to
+`perf_counter` and a strictly increasing numeric `timestamp` in seconds.
+Send `body_landmarks_m` in MediaPipe's 33-point order and/or
+`hand_landmarks_m` with anatomical `left` and `right` arrays of 21 points each.
+Each point is an [x, y, z] triple in the same calibrated world frame in metres.
+Use JSON null for missing points. An optional `subject_id` string identifies
+the tracked person and resets the fit when it changes.
+
+Existing MAVIS senders can keep using `mavis.rig_pose.v1`. Enable **Body**,
+**Hands** and **UDP**, choose **Both hands** under **Broadcast Hand**, and
+stop any bridge already listening on the same port.
+
+Select **Streamed** and face forward. The first valid frame sets neutral.
+Use **Set neutral head and torso** while standing comfortably and looking straight ahead.
+
+- Show both shoulders and both hips for torso rotation around the sacrum.
+  For a tighter crop, show both ears and shoulders at calibration. This holds
+  pitch fixed and follows the shoulder line. Recalibrate with hips visible to
+  restore pitch tracking.
+- The first usable face sets the head reference. Nose, eye, ear and mouth points
+  estimate head rotation relative to the torso. The renderer shares this rotation
+  between the skull and cervical spine. These are visual pivots on a fixed-neck rig.
+- Shoulder, elbow and wrist landmarks drive each shoulder and elbow. Each
+  21-point hand in `hand_landmarks_m.left` or `.right` supplies palm orientation
+  and finger directions. The model estimates combined wrist and forearm motion.
+  Finger fitting can continue when only the hand is visible. Missing digits
+  hold their prior pose. Whole-body translation is fixed.
+- The relaxed starting and reset pose uses slightly bent elbows and knees,
+  separated feet and gently curled fingers. The generic proportions and rest
+  angles are illustrative. Tracking replaces observed joint angles.
+- Hip, knee and ankle points estimate hip flexion, adduction and knee bend.
+  Leg angles hold through missing observations. Pelvic rotation follows the torso.
+  Foot contact, ankle angles and hip twist are not independently solved.
+- Missing observations hold the affected motion. The stream displays a pause
+  after 0.6 seconds without a fresh packet. Changing subject ID resets the fit.
+  The viewer keeps the latest sample in memory and does not record landmarks.
+
 ### Explore the upper body and full body
 
 ```powershell
@@ -164,12 +246,67 @@ Open the generated `index.html` in a WebGL2 browser. The upper-body composition 
 
 ### Interactive Pose Studio
 
+The Session controls stay visible above the **Live** and **Settings** tabs.
+Use **Live** for display layers, manual joint controls and playback.
+Camera and **Fit view** stay above the model. **Settings** includes four panels.
+
+- **Stream connection** remembers the applied UDP port and whether the listener
+  is enabled. **Disconnect** keeps the port for next time. If the saved port is
+  busy at launch, choose a free port in Settings. A failed change leaves the
+  working listener in place. An explicit `--stream 5012` (legacy alias `--mavis 5012`) overrides the saved
+  connection for that launch.
+- **Rigged avatars** imports a skinned humanoid. Choose **Active avatar** to
+  swap surfaces while keeping the current pose, calibration and UDP connection.
+  The last selection opens automatically, including **Studio default**.
+  **Remove** deletes the library copy and restores the default. Your original
+  file stays untouched.
+- **Custom model** opens a standalone STL or attaches a rigid mesh to a
+  tracked part. Select the original units, then enter translations in mm and
+  rotations in degrees. Attachments clear on scene changes. STL has no skin
+  weights or joint rig.
+- **Movement and replay** opens version 1 scene JSON or JSON.gz and joint-angle
+  CSV clips. **Try example** plays an elbow exercise using the CSV reader.
+  For your own CSV use `time_s` followed by the joint names shown in Settings.
+  Supply 2–240 increasing timestamps starting at zero and angles in degrees.
+  Unspecified joints start in the standing pose. The local service evaluates
+  the angles and returns a replay without writing the uploaded data to disk.
+  The latest imported movement and standalone mesh remain available in
+  **Playback** until the page reloads or closes.
+
+#### Rigged avatar requirements
+
+Use a self-contained glTF 2.0 binary with Mixamo names or VRM 0/1 humanoid
+metadata. Export one neutral A- or T-pose character with triangle meshes,
+up to four influences per vertex, and embedded PNG/JPEG base colors on UV0.
+Limits are 64 MiB, 250,000 vertices, 400,000 triangles and 64 materials.
+Disable mesh compression. Include hips, spine, head, both arms, wrists,
+thighs, shins and feet, plus three weighted joints for each of ten digits.
+The importer derives scale and left/right axes from the bind skeleton and
+fits the surface to the MyoSim joint positions. Unmapped child bones follow
+their nearest mapped ancestor. Unskinned accessories, facial expressions,
+spring physics, custom shaders and animation tracks are not imported.
+
+Select **Streamed** and send calibrated body and bilateral hand landmarks.
+Legs follow the hips and knees. Feet follow the lower legs. Head rotation
+uses face landmarks, and each hand uses its own wrist and finger landmarks.
+Missing observations hold the last pose. Avatar switching is available on
+the live and manual body and compatible full-body replays.
+
+The desktop and browser viewers share a local library. In a source checkout
+it lives at `../External_Resources/PoseStudio/library.sqlite3`. Installed
+copies use the local application data folder. Set `POSE_STUDIO_HOME` to
+choose another directory. The library keeps original GLB and VRM bytes,
+display names, the last avatar selection and stream connection settings.
+Identical files share one entry. Only the selected model loads at startup.
+Re-import any avatars used only in older, session-only versions once.
+Landmark streams, calibration, STL attachments and motion clips are excluded.
+
 Install the desktop dependencies above and place the NML_Hand_Exo checkout next to
 emg2pose, or set `EMG2POSE_EXO_VIEWER` to its `viewer` directory. The exporter imports
 Python helpers from that checkout. The renderer integration was tested with Exo
 revision `62e81f5`. Pose Studio runs from the source checkout.
 
-Start the local studio with a simulated upper-body clip, or add a recording.
+Start the local studio with a simulated full-body clip, or add a recording.
 
 ```powershell
 python scripts/pose_studio.py
@@ -180,14 +317,18 @@ Open `http://127.0.0.1:8765/` in Edge or Chrome. The studio starts on the record
 
 Add `--arm-recording path/to/clip.npz` to start on a synchronized right-arm replay. The archive needs a scalar text `label`, `time_s` in capture seconds, and `body_landmarks_m` and `hand_landmarks_m` arrays with 33 MediaPipe body and 21 right-hand points per frame, respectively, in the same calibrated metre frame. Use an evenly sampled continuous clip with both shoulders, the right elbow, at least one consistent hip, and all 21 hand points including the wrist. **Clip** switches between the 4 Hz zero-phase Butterworth replay and the same optical inputs without the added filter. Both drive the MyoArm inverse kinematics and show the raw cyan landmark overlay registered at the right shoulder.
 
-**Live pose** exposes named MyoSim finger, wrist, forearm, elbow, and shoulder joints on each side. The browser asks the loopback MuJoCo process to evaluate forward kinematics for each pose. The studio uses joint angle sliders in native model ranges. The recorded overlay and browser assets stay on the machine serving the app.
+**Manual** exposes named MyoSim finger, wrist, forearm, elbow, and shoulder joints on each side. The browser asks the loopback MuJoCo process to evaluate forward kinematics for each pose. The studio uses joint angle sliders in native model ranges. The recorded overlay and browser assets stay on the machine serving the app.
 
-**Anatomy layers** has visibility and opacity controls for the skeleton regions, muscle volumes, musculotendon paths, passive tendons, and tracked landmarks available in each clip. The muscle surfaces use distinct belly shapes and thinner attachments along the native MyoSim paths. Their dimensions and thickness changes are illustrative. **Skin overlay** fades the smoothed, generic avatar surface over the internal anatomy. The skin deforms with the same pose using the rig from the sibling `myoverse_app/app/assets/web/avatar.glb`. Use `--skin-avatar` to point to that rig in a different location. Recorded arm clips open with the skin at 32% opacity and the arm muscles visible.
+**Anatomy layers** has visibility and opacity controls for the skeleton regions, muscle volumes, musculotendon paths, passive tendons, and tracked landmarks available in each clip. The muscle surfaces use distinct belly shapes and thinner attachments along the native MyoSim paths. Their dimensions and thickness changes are illustrative.
+
+The male and female MyoVerse upper-body skins share a defective neck binding.
+Leave both disabled until the neck deformation is repaired and validated.
+Pose Studio ignores those surfaces in existing replays as well. Hand clips
+and sleeve projection can still use isolated arm geometry. Use `--skin-avatar`
+to specify the local MyoVerse GLB for those arm-only surfaces.
 
 Supply `--sleeve-recording path/to/sleeve-overlay.npz` alongside `--arm-recording` to render a synchronized forearm sleeve. **Strip placement** shows the CAD pattern by strip and **Recorded RMS** colors the contacts using recorded EMG magnitude on a fixed scale. The wrist defines the axial origin, the elbow sets the proximal axis, and the neutral brachioradialis route anchors the middle strip. Contact and backing vertices are cast onto the skin and move with the same triangles as the arm bends and twists. The default fit centers the sleeve between wrist and elbow, with equal strip-center spacing around each modeled cross-section. Use `--sleeve-wrist-offset-mm` and `--sleeve-roll-deg` to apply measured placement offsets. The Session 9 overlay uses nominal pad order for Port A pending a recording-specific wiring check. Keep the derived overlay and participant data outside Git.
 
 Use `--sleeve-placement path/to/placement.json` to load a video-derived fit for the same arm archive. The fit transfers the observed sleeve endpoints as fractions of the wrist-to-elbow interval and adjusts ring rotation along the forearm. The modeled spacing still uses the CAD strip geometry where the backing is hidden.
-
-The **Avatar** selector switches between the Male and Female surfaces in place. Male is the default. Both follow the same joints and electrode positions. The skin uses rig mesh bounds at the skull, neck and sacrum, the native fingertip sites, and a clearance fit around the moving arm muscles. **Inspect physical depth** displays the true depth relationship between the skin and internal surfaces.
 
 Use `--full-recording path/to/timeline.npz` for an entire captured take, or `--full-scene path/to/timeline.json.gz` for an already-baked replay. The full take becomes the initial clip. Its playback status reports when joints hold their last pose, the torso uses a reference, or hand points come from reconstruction. For a live bake, `--full-sleeve-recording` and `--full-sleeve-placement` accept matching full-take sleeve data.

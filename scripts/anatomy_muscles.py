@@ -3,6 +3,16 @@
 import numpy as np
 
 
+def surface_contour(name, region):
+    """Select only routes that shape the male waist and upper arms."""
+    code = name.split("_tendon", 1)[0].upper()
+    if region == "Arm" and code in ("BICLONG", "BICSHORT", "TRILONG", "TRILAT", "TRIMED"):
+        return "humerus_l" if name.endswith("_l") else "humerus_r"
+    if region == "Torso" and code.startswith(("EO", "IO", "RECT_ABD")):
+        return "waist"
+    return None
+
+
 def muscle_profile(name, region, neutral_length_m):
     """Return belly extent, peak, transverse radius and thickness ratio.
 
@@ -19,11 +29,11 @@ def muscle_profile(name, region, neutral_length_m):
     if code.startswith(("SUPSP", "INFSP", "SUBSC", "TMIN", "TMAJ")):
         return [.07, .84, .35, 10., .56]
     if code == "BICLONG":
-        return [.33, .83, .51, 13., .82]
+        return [.33, .83, .51, 15., .82]
     if code == "BICSHORT":
-        return [.18, .78, .51, 12., .81]
-    if code.startswith("TRI"):
-        return [.10, .78, .42, 12., .73]
+        return [.18, .78, .51, 14., .81]
+    if code in ("TRILONG", "TRILAT", "TRIMED"):
+        return [.10, .78, .42, 14., .73]
     if code in ("BRA", "CORB", "ANC", "SUP", "PT", "PQ"):
         return [.08, .89, .43, 9. if code in ("BRA", "PT") else 5., .63]
     if code.startswith(("FDS", "FDP", "EDC", "EDM", "EIP", "FPL", "EPL", "EPB", "APL")):

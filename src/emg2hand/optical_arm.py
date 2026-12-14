@@ -22,8 +22,13 @@ def torso_alignment(landmarks):
     hips = hips[np.isfinite(hips).all(axis=1)]
     if not len(hips):
         return None
+    return shoulder_alignment(shoulders, shoulders.mean(axis=0) - hips.mean(axis=0))
+
+
+def shoulder_alignment(shoulders, vertical):
+    """World to model rotation from left/right shoulders and a measured up direction."""
     right = unit(shoulders[1] - shoulders[0])
-    up = unit(shoulders.mean(axis=0) - hips.mean(axis=0))
+    up = unit(vertical)
     if right is None or up is None:
         return None
     posterior = unit(np.cross(right, up))
@@ -36,10 +41,12 @@ def torso_alignment(landmarks):
 class OpticalArm:
     """Fit observed arm directions while retaining unobserved coordinates."""
 
-    def __init__(self, pose_model):
+    def __init__(self, pose_model, side="r"):
         self.pose_model = pose_model
-        self.ids = np.array([pose_model.indices[name] for name in ARM])
-        self.anchors = [self.ids[0], self.ids[-1], pose_model.wrist[-1]]
+        self.side = side
+        joints = np.array([pose_model.indices[name[:-1] + side] for name in ARM])
+        self.ids = pose_model.model.jnt_qposadr[joints]
+        self.anchors = [joints[0], joints[-1], pose_model.indices["flexion_" + side]]
         self.fit = mj.MjData(pose_model.model)
 
     def _fit(self, target, indices, directions, seed):
@@ -72,7 +79,8 @@ class OpticalArm:
         return True
 
     def update(self, target, landmarks, alignment):
-        shoulder, elbow, wrist = landmarks[[RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST]]
+        points = [RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST] if self.side == "r" else [11, 13, 15]
+        shoulder, elbow, wrist = landmarks[points]
         upper, forearm = unit(elbow - shoulder), unit(wrist - elbow)
         if upper is None:
             return "arm holding"
@@ -84,7 +92,7 @@ class OpticalArm:
             model_upper = alignment @ upper
             lateral, posterior, vertical = model_upper
             elevation = np.arccos(np.clip(-vertical, -1., 1.))
-            plane = np.arctan2(-posterior, -lateral)
+            plane = np.arctan2(-posterior, -lateral if self.side == "r" else lateral)
             shoulder_seed = [elevation, plane]
         if alignment is not None and flexion is not None and .2 < flexion < np.pi - .2:
             seed = [*shoulder_seed, target[self.ids[2]], flexion]
