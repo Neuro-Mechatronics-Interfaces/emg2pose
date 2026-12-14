@@ -201,12 +201,18 @@ def recorded_arm(recording, cutoff_hz=None, skin_path=None, sleeve=None, avatar_
         data.qpos[:] = solved[frame]
         mj.mj_forward(model, data)
 
-    return encode_scene(capture_scene(
+    scene = capture_scene(
         model, data, times, apply_frame, description=(
             f"{label} · {processing}. Cyan shows the raw landmarks aligned at the right shoulder."),
         camera=CAMERA, studio_layers=True, skin_path=skin_path, overlay=overlay, sleeve=sleeve,
         avatar_profile=avatar_profile,
-    ))
+    )
+    if sleeve is not None:
+        from anatomy_timeline import inspection_tracks
+
+        scene["inspection"] = inspection_tracks(raw_hand, np.zeros(raw_hand.shape[:2], dtype=bool))
+        scene["inspection"]["frameIds"] = sleeve["sdk_frame_id"].tolist()
+    return encode_scene(scene)
 
 
 def live_paths(data, tendons, layers):
@@ -326,6 +332,13 @@ class LiveUpperBody:
 def renderer_with_studio_hooks():
     renderer = (VIEWER / "viewer.js").read_text(encoding="utf-8")
     edits = (
+        ('    const rows = orientation.map(row => [0, 1, 2].map(i =>',
+         '    const basis = sleeve && $("followArm").checked ? inspection.camera(poseAt(), scene.camera) : scene.camera;\n'
+         '    const rows = orientation.map(row => [0, 1, 2].map(i =>'),
+        ('row[0] * scene.camera[0][i] + row[1] * scene.camera[1][i] + row[2] * scene.camera[2][i]));',
+         'row[0] * basis[0][i] + row[1] * basis[1][i] + row[2] * basis[2][i]));\n'
+         '    if (basis.focus) { center = basis.focus; radius = basis.radius; }'),
+        ('$("fit").onclick = fit;', '$("fit").onclick = () => { $("followArm").checked = false; fit(); };'),
         ('gl.clearColor(.063, .094, .137, 1);', 'gl.clearColor(30/255, 30/255, 30/255, 1);'),
         ('status("Added " + file.name',
          'if (skin) $("skinDepth").checked = true;\n'
@@ -369,7 +382,7 @@ def renderer_with_studio_hooks():
          '      }'),
         ('    const opaque = [], transparent = [];', '    const opaque = [], transparent = [];\n    let skinPass;'),
         ('    if (playing) requestDraw();', '    if (skinPass) drawSkinOverlay(skinPass);\n'
-         '    if (sleeveVisible()) drawSleeve(frame);\n    motionStatus(frame);\n    if (playing) requestDraw();'),
+         '    if (sleeveVisible()) drawSleeve(frame, rows, extent);\n    if (sleeve) inspection.draw(frame, time);\n    motionStatus(frame);\n    if (playing) requestDraw();'),
         ('const [lo, hi, t] = frame;',
          'const points = AnatomyGeometry.pathPoints(path, frame, livePose);\n      if (!points) continue;'),
         ('const a = path.values[(lo * path.count + i) * 3 + k];',
@@ -443,6 +456,11 @@ def renderer_with_studio_hooks():
     gl.disable(gl.CULL_FACE);
   }
 
+  const inspection = StudioInspection.create(canvas, requestDraw, t => {
+    time = Math.min(scene.times.at(-1), Math.max(0, t));
+    direction = 1;
+    setPlaying(false);
+  });
   const sleeveVisible = () => sleeve && $("sleeveMode").value !== "none";
 
   function motionStatus(frame) {
@@ -459,8 +477,9 @@ def renderer_with_studio_hooks():
     if ($("motionStatus").textContent !== text) $("motionStatus").textContent = text;
   }
 
-  function drawSleeve(frame) {
+  function drawSleeve(frame, rows, extent) {
     const vertices = AnatomyGeometry.sleeveVertices(sleeve, skin, frame, $("sleeveMode").value);
+    inspection.project(vertices, rows, center, pan, extent);
     gl.bindBuffer(gl.ARRAY_BUFFER, sleeveBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
     for (let i = 0; i < 3; i++) {
@@ -484,7 +503,9 @@ def renderer_with_studio_hooks():
     for (const [name, group] of muscleGroups) {
       if (!regionVisible(pathRegions.get(group.paths[0].id))) continue;
       const visible = opacityOf(name);
-      const fitArm = wantsSkin && !skin.material && name === "Arm muscle volumes";
+      // Keep the recorded registration on the baked skin. Illustrative muscle
+      // contours can displace that surface even when the layer is invisible.
+      const fitArm = wantsSkin && !sleeve && !skin.material && name === "Arm muscle volumes";
       if (!visible && !fitArm && !contours) continue;
       const used = {belly: 0, tendons: 0};
       for (const path of group.paths) {
@@ -509,13 +530,16 @@ def renderer_with_studio_hooks():
 
   function updateSleeveControls() {
     $("sleeveControls").hidden = !sleeve;
-    $("sleeveLegend").hidden = !sleeve || $("sleeveMode").value !== "rms";
+    $("sleeveLegend").hidden = !sleeve || !["rms", "surface"].includes($("sleeveMode").value);
+    $("heatNote").hidden = $("sleeveMode").value !== "surface";
     if (!sleeve) return;
     $("sleeveExtent").textContent = (sleeve.cameraFit ? "Camera-fitted backing: " : "Nominal fit: ") +
       sleeve.offsetMm + " mm from model wrist · " + sleeve.spanMm + " mm along the model forearm";
     $("sleeveLow").textContent = Math.round(sleeve.scale[0]) + " µV";
     $("sleeveHigh").textContent = Math.round(sleeve.scale[1]) + " µV";
-    $("sleeveBinding").textContent = sleeve.binding;
+    $("sleeveBinding").textContent = [sleeve.binding, sleeve.placementBinding].filter(Boolean).join(" ");
+    if (Number.isFinite(sleeve.rollDeg) && Number.isFinite(sleeve.twistDeg))
+      $("sleeveExtent").textContent += " · Roll " + sleeve.rollDeg.toFixed(1) + "° · Twist " + sleeve.twistDeg.toFixed(1) + "°";
     $("sleevePlacement").textContent = sleeve.placement;
     $("sleevePlacement").hidden = !sleeve.placement;
     const items = sleeve.regions.map((name, group) => {
@@ -539,6 +563,8 @@ def renderer_with_studio_hooks():
   };
   $("focusSleeve").onclick = () => {
     if (!sleeve) return;
+    $("followArm").checked = true;
+    pitch = yaw = 0;
     const frame = bracket(scene.times, time);
     if (!AnatomyGeometry.skinVertices(skin, poseAt(frame))) return;
     const vertices = AnatomyGeometry.sleeveVertices(sleeve, skin, frame, "placement");
@@ -555,8 +581,10 @@ def renderer_with_studio_hooks():
   };
 
   function installAnatomy(raw, layered = false) {
-    for (const [name, {checkbox, opacity}] of layers) {
-      layerPreferences.set(name, [checkbox.checked, opacity.value]);
+    if (!sleeve) {
+      for (const [name, {checkbox, opacity}] of layers) {
+        layerPreferences.set(name, [checkbox.checked, opacity.value]);
+      }
     }
     for (const target of anatomyBuffers.values()) gl.deleteBuffer(target);
     anatomyBuffers.clear();
@@ -589,6 +617,7 @@ def renderer_with_studio_hooks():
     if (skin && raw.skin.sleeve) {
       sleeve = AnatomyGeometry.decodeSleeve(raw.skin.sleeve, skin.positions.length / 3, scene.times.length);
     }
+    inspection.install(sleeve, scene.times, raw.inspection);
     updateSleeveControls();
     const skinControls = $("skinControls");
     skinControls.hidden = !skin;
@@ -634,6 +663,15 @@ def renderer_with_studio_hooks():
     if (skin) layers.get(AnatomyGeometry.skinLayer).opacity.dispatchEvent(new Event("input"));
     $("surfaceNote").hidden = !skin && !muscleGroups.size;
     fit();
+    if (sleeve) {
+      for (const [name, {checkbox}] of layers) checkbox.checked = name === AnatomyGeometry.skinLayer;
+      const opacity = layers.get(AnatomyGeometry.skinLayer).opacity;
+      opacity.value = 1;
+      opacity.dispatchEvent(new Event("input"));
+      $("sleeveMode").value = "rms";
+      updateSleeveControls();
+      $("focusSleeve").click();
+    }
   }
 
   window.poseRenderer = {
@@ -735,6 +773,7 @@ def studio_script():
     return b"\n;\n".join([
         (UI / "settings.js").read_bytes(), (VIEWER / "scene.js").read_bytes(),
         (UI / "anatomy.js").read_bytes(), (UI / "garment.js").read_bytes(),
+        (UI / "inspection.js").read_bytes(), (UI / "signals.js").read_bytes(),
         renderer_with_studio_hooks().encode(), (UI / "avatars.js").read_bytes(), (UI / "studio.js").read_bytes(),
     ])
 
@@ -936,6 +975,7 @@ def main(argv=None, ready=None):
     parser.add_argument("--recording", type=Path, help="Optional landmark orientation NPZ for recorded hand playback")
     parser.add_argument("--arm-recording", type=Path, help="Optional synchronized arm and hand landmark clip NPZ")
     parser.add_argument("--full-recording", type=Path, help="Optional full take with tracking gaps marked")
+    parser.add_argument("--export-session", type=Path, help="Write a new prepared .json.gz replay and exit")
     parser.add_argument("--full-scene", type=Path, help="Optional previously baked full-take scene JSON.gz")
     parser.add_argument("--full-sleeve-recording", type=Path, help="Optional full-take sleeve RMS")
     parser.add_argument("--full-sleeve-placement", type=Path, help="Optional camera-derived placement for the full take")
@@ -984,6 +1024,13 @@ def main(argv=None, ready=None):
         parser.error("Full sleeve placement requires full sleeve RMS")
     if args.full_scene and args.full_recording:
         parser.error("Choose the full recording or a baked full-take scene")
+    if args.export_session:
+        if not (args.full_recording or args.arm_recording) or args.full_scene:
+            parser.error("Export requires --full-recording or --arm-recording")
+        if not args.export_session.name.lower().endswith(".json.gz") or args.export_session.exists():
+            parser.error("Choose a new .json.gz file outside the repository")
+        if args.export_session.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+            parser.error("Store recording outputs outside the application checkout")
     if args.full_recording:
         from anatomy_timeline import load_timeline, recorded_timeline
 
@@ -996,6 +1043,16 @@ def main(argv=None, ready=None):
                 full_sleeve.update(load_placement(args.full_sleeve_placement, args.full_recording))
         arm["full"] = recorded_timeline(load_timeline(args.full_recording), CAMERA, skin, full_sleeve,
                                         args.avatar_profile)
+    if args.export_session:
+        with args.export_session.open("xb") as output:
+            try:
+                output.write(arm["full" if args.full_recording else "arm"])
+                output.flush()
+            except OSError:
+                output.close()
+                args.export_session.unlink(missing_ok=True)
+                raise
+        return
     if args.full_scene:
         arm["full"] = args.full_scene.read_bytes()
     serve(args.port, args.body_replay, hand, arm, skin, args.avatar_profile, args.stream_port, ready)

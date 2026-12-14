@@ -250,48 +250,143 @@ const AnatomyGeometry = (() => {
     return vertices;
   }
 
+  // Older arm replays contain a retired torso rig. Keep the original vertex
+  // numbering so the sleeve continues to reference the same skin triangles.
+  function replaySkin(raw, tracks, frameCount) {
+    if (!raw?.sleeve) return raw;
+    const skin = decodeSkin(raw);
+    if (!skin.tracks.every(name => Object.hasOwn(tracks, name)) ||
+        ![skin.weight, skin.inverse, skin.rest, skin.local].every(a => !a || a.every(Number.isFinite)))
+      throw Error("Missing or invalid sleeve skin tracks.");
+    const sleeve = decodeSleeve(raw.sleeve, skin.positions.length / 3, frameCount);
+    if (!skin.tracks.some(name => ["skin/neck", "skin/head"].includes(name)) || skin.material) return raw;
+    const arm = skin.tracks.map(name => name.endsWith("_r") && name !== "skin/clavicle_r");
+    const faces = [];
+    for (let i = 0; i < skin.faces.length; i += 3) {
+      const triangle = skin.faces.subarray(i, i + 3);
+      if (triangle.every(v => arm[skin.bone[4 * v]])) faces.push(...triangle);
+    }
+    const remaining = new Set(faces);
+    if (!faces.length || !sleeve.indices.every(i => remaining.has(i)))
+      throw Error("This sleeve needs its original arm surface.");
+    const bytes = new Uint8Array(new Float32Array(faces).buffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return {...raw, faces:btoa(binary), alternate:null};
+  }
+
   function decodeSleeve(raw, vertexCount, frameCount) {
     const indices = floats(raw.indices), weights = floats(raw.weights), contacts = floats(raw.contactIds);
     const rms = floats(raw.rms), valid = floats(raw.valid), n = raw.channels.length;
-    if (indices.length !== contacts.length * 3 || weights.length !== indices.length ||
+    const names = a => Array.isArray(a) && a.length && a.every(id => typeof id === "string" && id.trim())
+      && new Set(a).size === a.length;
+    if (!names(raw.channels) || !names(raw.electrodes) || raw.electrodes.length !== n ||
+        !names(raw.regions) || raw.groups.length !== n ||
+        !raw.groups.every(g => Number.isInteger(g) && g >= 0 && g < raw.regions.length) ||
+        !Array.isArray(raw.scale) || raw.scale.length !== 2 || !raw.scale.every(Number.isFinite) ||
+        raw.scale[0] < 0 || raw.scale[0] >= raw.scale[1] || typeof raw.binding !== "string" || !raw.binding.trim() ||
+        (raw.cadMm && (!Array.isArray(raw.cadMm) || raw.cadMm.length !== n ||
+          !raw.cadMm.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)))) ||
+        !rms.every(v => Number.isFinite(v) && v >= 0) || !valid.every(v => v === 0 || v === 1) ||
+        !contacts.length || contacts.length % 3 || new Set(contacts.filter(c => c >= 0)).size !== n ||
+        indices.length !== contacts.length * 3 || weights.length !== indices.length ||
+        !weights.every((w, i) => w >= -1e-5 && w <= 1.00001 &&
+          (i % 3 || Math.abs(w + weights[i+1] + weights[i+2] - 1) < 1e-4)) ||
         rms.length !== n * frameCount || valid.length !== rms.length ||
         !indices.every(i => Number.isInteger(i) && i >= 0 && i < vertexCount) ||
         !contacts.every(i => Number.isInteger(i) && i >= -1 && i < n)) {
       throw Error("Invalid sleeve surface binding");
     }
-    return {...raw, indices, weights, contacts, rms, valid, vertices: new Float32Array(contacts.length * 9)};
+    return {...raw, neighbors:null, indices, weights, contacts, rms, valid, vertices: new Float32Array(contacts.length * 9)};
   }
 
   const quiet = [.18, .57, .84], middle = [.37, .87, .77], high = [1, .55, .21];
   const stripColors = [[.44, .65, .94], [.54, .76, 1], [.38, .9, .76], [.98, .72, .40], [.98, .56, .46]];
+  function amplitude(sleeve, contact, [lo, hi, mix]) {
+    const count = sleeve.channels.length;
+    const a = lo * count + contact, b = hi * count + contact;
+    if (mix === 0 || lo === hi) return sleeve.valid[a] ? sleeve.rms[a] : null;
+    if (mix === 1) return sleeve.valid[b] ? sleeve.rms[b] : null;
+    if (!sleeve.valid[a] || !sleeve.valid[b]) return null;
+    return sleeve.rms[a] + (sleeve.rms[b] - sleeve.rms[a]) * mix;
+  }
+
   function electrodeColor(sleeve, contact, frame, mode) {
     if (contact < 0) return [.73, .70, .63];
-    if (mode === "placement") return stripColors[sleeve.groups[contact]];
-    const [lo, hi, fraction] = frame, count = sleeve.channels.length;
-    const a = lo * count + contact, b = hi * count + contact;
-    if (!sleeve.valid[a] || !sleeve.valid[b]) return [.47, .46, .45];
-    const energy = sleeve.rms[a] + (sleeve.rms[b] - sleeve.rms[a]) * fraction;
+    if (mode === "placement") return stripColors[sleeve.groups[contact] % stripColors.length];
+    const energy = amplitude(sleeve, contact, frame);
+    if (energy === null) return [.47, .46, .45];
+    return magnitudeColor(sleeve, energy);
+  }
+
+  function magnitudeColor(sleeve, energy) {
     const level = Math.min(1, Math.max(0, (energy - sleeve.scale[0]) / (sleeve.scale[1] - sleeve.scale[0])));
     const low = level < .5 ? quiet : middle, upper = level < .5 ? middle : high;
     const mix = level < .5 ? level * 2 : level * 2 - 1;
     return low.map((value, i) => value + (upper[i] - value) * mix);
   }
 
+  // Derive a local interpolation stencil on the original skin in millimetres.
+  // Never interpolate between strips, or across a missing nearest electrode.
+  function surfaceNeighbors(sleeve, skin) {
+    const points = skin.rest || skin.positions;
+    const {indices, weights, contacts, groups} = sleeve;
+    function anchor(i) {
+      const a = i*3;
+      return [0,1,2].map(k => weights[a]*points[indices[a]*3+k] +
+        weights[a+1]*points[indices[a+1]*3+k] + weights[a+2]*points[indices[a+2]*3+k]);
+    }
+    const centers = groups.map(() => [0,0,0]);
+    const sizes = groups.map(() => 0);
+    contacts.forEach((id,i) => {
+      if (id < 0) return;
+      const p = anchor(i);
+      for (let k=0; k<3; k++) centers[id][k] += p[k];
+      sizes[id]++;
+    });
+    centers.forEach((p,id) => p.forEach((v,k) => { p[k] = v/sizes[id]; }));
+    return Array.from(contacts,(id,i) => {
+      if (id >= 0) return null;
+      const p = anchor(i);
+      const neighbors = [];
+      centers.forEach((q,j) => {
+        const d2 = (p[0]-q[0])**2 + (p[1]-q[1])**2 + (p[2]-q[2])**2;
+        if (d2 <= 18**2) neighbors.push({id:j,weight:1/Math.max(1,d2)});
+      });
+      neighbors.sort((a,b) => b.weight-a.weight);
+      return neighbors.filter(n => groups[n.id] === groups[neighbors[0].id]).slice(0,3);
+    });
+  }
+
+  function surfaceColor(sleeve, neighbors, frame) {
+    let total = 0, sum = 0;
+    for (const {id,weight} of neighbors) {
+      const value = amplitude(sleeve,id,frame);
+      if (value === null) return [.38,.38,.38];
+      sum += weight*value;
+      total += weight;
+    }
+    return total ? magnitudeColor(sleeve,sum/total) : [.38,.38,.38];
+  }
+
   function sleeveVertices(sleeve, skin, frame, mode) {
     const {indices, weights, contacts, vertices} = sleeve;
     const position = skin.positions, normal = skin.normals;
+    if (mode === "surface") sleeve.neighbors ??= surfaceNeighbors(sleeve,skin);
     const colors = Array.from({length: sleeve.channels.length + 1},
       (_, i) => electrodeColor(sleeve, i - 1, frame, mode));
     for (let i = 0; i < contacts.length; i++) {
       const padding = contacts[i] < 0 ? 0.9 : 1.95;
       const start = i * 9, anchor = i * 3;
+      const color = mode === "surface" && contacts[i] < 0 ?
+        surfaceColor(sleeve,sleeve.neighbors[i],frame) : colors[contacts[i]+1];
       for (let j = 0; j < 3; j++) {
         const a = indices[anchor] * 3 + j, b = indices[anchor + 1] * 3 + j, c = indices[anchor + 2] * 3 + j;
         const u = weights[anchor], v = weights[anchor + 1], w = weights[anchor + 2];
         const n = u * normal[a] + v * normal[b] + w * normal[c];
         vertices[start + j] = u * position[a] + v * position[b] + w * position[c] + padding * n;
         vertices[start + 3 + j] = n;
-        vertices[start + 6 + j] = colors[contacts[i] + 1][j];
+        vertices[start + 6 + j] = color[j];
       }
     }
     return vertices;
@@ -370,6 +465,6 @@ const AnatomyGeometry = (() => {
       t => cord * (1 - .42 * t), .88);
   }
 
-  return {skinLayer, decodeSkin, skinVertices, decodeSleeve, sleeveVertices,
+  return {skinLayer, decodeSkin, skinVertices, decodeSleeve, sleeveVertices, replaySkin, amplitude, electrodeColor,
     pathPoints, tubeVertices, tendonVertices, appendMuscle};
 })();

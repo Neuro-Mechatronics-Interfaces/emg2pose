@@ -15,6 +15,10 @@ def load_sleeve(path, arm_path):
         if (not np.array_equal(data["time_s"], motion["time_s"])
                 or not np.array_equal(data["sdk_frame_id"], motion["sdk_frame_id"])):
             raise ValueError("Sleeve recording and arm playback must share the same capture frames")
+    frames = data["sdk_frame_id"]
+    if (frames.shape != data["time_s"].shape or frames.ndim != 1 or not np.issubdtype(frames.dtype, np.integer)
+            or np.any(frames[1:] <= frames[:-1])):
+        raise ValueError("Expected increasing camera frame IDs")
     channels = data["channels"]
     electrodes = data["electrode_ids"]
     groups = np.arange(len(data["regions"]))
@@ -43,7 +47,7 @@ def load_placement(path, arm_path):
             and abs(roll) <= 180 and abs(twist) <= 120):
         raise ValueError("Invalid camera-fitted sleeve offsets")
     return dict(fractions=(distal, proximal), roll_deg=roll, twist_deg=twist,
-                summary=str(placement["summary"]), binding=str(placement["binding"]))
+                summary=str(placement["summary"]), placement_binding=str(placement["binding"]))
 
 
 def unit(v):
@@ -198,6 +202,9 @@ def cast_sleeve(model, vertices, faces, forearm_weights, sleeve, pack):
                 rms=pack(sleeve["rms_uv"]), valid=pack(sleeve["valid"]), scale=sleeve["scale_uv"].tolist(),
                 channels=sleeve["channels"].tolist(), electrodes=sleeve["electrode_ids"].tolist(),
                 groups=strips.tolist(), regions=sleeve["regions"].tolist(),
-                binding=str(np.asarray(sleeve["binding"]).item()), offsetMm=round(float(offset), 1),
+                cadMm=sleeve["xy_mm"].tolist(), binding=str(np.asarray(sleeve["binding"]).item()),
+                placementBinding=sleeve.get("placement_binding", ""), bindingVerified=sleeve.get("binding_verified", False),
+                rollDeg=float(np.rad2deg(roll)), twistDeg=float(np.rad2deg(twist)),
+                offsetMm=round(float(offset), 1),
                 spanMm=round(span, 1), designSpanMm=round(design_span, 1), forearmMm=round(length, 1),
                 placement=sleeve.get("summary", ""), cameraFit=bool(camera_fit))

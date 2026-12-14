@@ -23,7 +23,7 @@
       <button id="neutral" hidden>Set neutral head and torso</button>
       </fieldset>
       <nav aria-label="Dashboard controls">
-        <button id="liveTab" aria-controls="livePage" aria-pressed="true">Live</button>
+        <button id="liveTab" aria-controls="livePage" aria-pressed="true">Controls</button>
         <button id="settingsTab" aria-controls="settingsPage" aria-pressed="false">Settings</button>
       </nav>
       <div id="livePage" class="page">
@@ -45,6 +45,9 @@
         <label><input type="checkbox" checked> Legs</label>
       </fieldset>
       <div id="playbackPanel">
+        <button id="openSession" class="primary">Open session</button>
+        <input id="sessionFile" type="file" hidden accept=".json,.gz">
+        <p id="sessionResult" role="status"></p>
         <label>Clip
           <select id="clip">
             <option value="body">Full body · arm and finger demo</option>
@@ -54,31 +57,40 @@
             <option value="full" hidden>Full recording</option>
           </select>
         </label>
+        <label hidden id="trialLabel">Trial<select id="trial"></select></label>
+        <div id="transportHome"><div id="transport">
         <button id="play" disabled>Play</button>
         <label>Time <output id="time">0.00 s</output>
           <input id="seek" type="range" min="0" max="0" step="0.001" disabled>
         </label>
-        <p id="motionStatus" hidden></p>
+
         <label>Speed
           <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
         </label>
+        </div></div>
+        <p id="motionStatus" hidden></p>
+        <small id="frameEvidence"></small>
       </div>
       <fieldset id="sleeveControls" hidden>
         <legend>Forearm sleeve</legend>
         <label>Display
           <select id="sleeveMode">
-            <option value="rms" selected>Recorded RMS · check pad order</option>
+            <option value="rms" selected>Recorded RMS</option>
+            <option value="surface">Interpolated RMS</option>
             <option value="placement">Strip placement</option>
             <option value="none">Hidden</option>
           </select>
         </label>
         <div id="sleeveLegend"><span id="sleeveLow"></span><span class="rms-scale"></span><span id="sleeveHigh"></span></div>
+        <p id="heatNote" hidden>Within-strip interpolation · colored dots are measured. Gray marks missing signal.</p>
+        <label><input type="checkbox" id="followArm" checked> Follow forearm</label>
         <button id="focusSleeve" type="button">Focus forearm</button>
         <details>
           <summary>Registration and channels</summary>
           <p id="sleeveExtent"></p>
           <p id="sleevePlacement" hidden></p>
           <p id="sleeveBinding"></p>
+          <p id="clockEvidence"></p>
           <ul id="sleeveStrips"></ul>
         </details>
       </fieldset>
@@ -155,13 +167,50 @@
       </div>
     </aside>
     <section aria-label="3D anatomy">
-      <div class="toolbar"><strong>3D view</strong><span id="source"></span>
+      <div class="toolbar"><button id="drawer" hidden>Controls</button><strong>3D view</strong><span id="source"></span>
         <select aria-label="Camera" id="view"><option value="orbit">Oblique</option><option value="dorsal">Front</option><option value="side">Side</option><option value="palmar">Back</option></select>
         <button id="fit" disabled>Fit view</button>
       </div>
       <canvas id="canvas" tabindex="0" aria-label="Interactive 3D anatomical model"></canvas>
       <p class="hint">Drag to orbit · scroll to zoom · right drag to pan</p>
     </section>
+    <div id="inspector" hidden>
+      <strong id="mapTitle">Sleeve</strong>
+      <p id="bindingState"></p>
+      <canvas id="contacts" aria-label="Select an electrode on the flat sleeve"></canvas>
+      <div class="key"><span id="scaleLow"></span><span class="rms-scale"></span><span id="scaleHigh"></span></div>
+      <label>Channel<select id="channel"></select></label>
+      <strong id="amplitude"></strong>
+      <p id="pad"></p>
+      <small id="trackNote"></small>
+      <button id="checkFit" hidden>Check camera fit</button>
+      <label id="compareLabel" hidden>Movement or model<select id="compare"></select></label>
+      <button id="jumpSignal">Next valid signal</button>
+      <button id="linkRaw" hidden>Link native EMG</button>
+      <input type="file" id="rawFiles" multiple hidden>
+      <p id="rawResult" role="status"></p>
+    </div>
+    <div id="signals" hidden>
+      <div id="signalLabels"></div>
+      <canvas id="chart" aria-label="Linked signal traces. Click or drag to seek."></canvas>
+      <div id="transportDock">
+        <button id="previousFrame" aria-label="Previous capture frame">‹</button>
+        <button id="nextFrame" aria-label="Next capture frame">›</button>
+        <select id="signalRange" aria-label="Signal window">
+          <option value="0">Full take</option><option value="16" selected>16 s</option>
+          <option value="4">4 s</option><option value="1">1 s</option><option value="0.2">200 ms</option>
+        </select>
+      </div>
+    </div>
   </main>
+  <dialog id="registration">
+    <form method="dialog"><button>Close</button></form>
+    <h2>Registration review</h2>
+    <p id="fitNote"></p>
+    <label>Camera observation<select id="capture"></select></label>
+    <canvas id="photo" aria-label="Measured and reprojected backing marks"></canvas>
+    <p id="residual"></p>
+    <button id="jumpCapture">Go to this frame</button>
+  </dialog>
 </body>
 </html>

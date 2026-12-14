@@ -40,8 +40,18 @@ def filter_observed(landmarks, sos):
     return filtered
 
 
+def inspection_tracks(hand, imputed):
+    """Preserve the optical distance before filtering, inverse kinematics or holding."""
+    gap = np.linalg.norm(hand[:, 4] - hand[:, 8], axis=1) * 1000
+    return dict(gapMm=[float(v) if np.isfinite(v) else None for v in gap],
+                estimated=imputed[:, [4, 8]].any(axis=1).tolist())
+
+
 def recorded_timeline(recording, camera, skin_path=None, sleeve=None, avatar_profile="male"):
     times, body, hand, imputed, label = recording
+    inspection = inspection_tracks(hand, imputed)
+    if sleeve is not None:
+        inspection["frameIds"] = sleeve["sdk_frame_id"].tolist()
     rate = 1. / np.median(np.diff(times))
     cutoff = min(4., .32 * rate)
     sos = butter(2, cutoff, fs=rate, output="sos")
@@ -121,6 +131,7 @@ def recorded_timeline(recording, camera, skin_path=None, sleeve=None, avatar_pro
         f"{label}. {cutoff:g} Hz smoothing within observed intervals. Missing joints hold their last pose."),
         camera=camera, studio_layers=True, skin_path=skin_path, sleeve=sleeve,
         avatar_profile=avatar_profile, path_samples=12)
+    scene["inspection"] = inspection
     scene["motionQuality"] = quality
     scene["motionCounts"] = dict(counts)
     return encode_scene(scene)

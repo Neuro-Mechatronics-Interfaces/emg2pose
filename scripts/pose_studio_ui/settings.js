@@ -76,13 +76,17 @@ async function readScene(file) {
     throw Error("Invalid or oversized scene.");
   ReplayScene.decode(raw);
   delete raw.jointClip;
-  if (raw.skin && raw.skin.profile !== "makehuman-male-v1") delete raw.skin;
-  if (raw.skin) {
+  if (raw.skin?.sleeve) {
+    AnatomyGeometry.replaySkin(raw.skin, raw.tracks, raw.times.length);
+    StudioInspection.validate(raw.inspection, raw.times, raw.skin.sleeve);
+    delete raw.skin.alternate;
+  } else if (raw.skin?.profile !== "makehuman-male-v1") {
+    delete raw.skin;
+  } else {
     const skin = AnatomyGeometry.decodeSkin(raw.skin);
     if (!skin.tracks.every(name => Object.hasOwn(raw.tracks, name)) ||
         skin.material?.length !== skin.positions.length || skin.regions?.length !== skin.positions.length / 3)
       throw Error("Missing avatar tracks or surface data.");
-    delete raw.skin.sleeve;
     delete raw.skin.alternate;
   }
   for (const path of raw.paths) {
@@ -93,12 +97,12 @@ async function readScene(file) {
   return raw;
 }
 
-async function importClip(model, example = false) {
-  const input = get(model ? "stl" : "movement");
-  const result = model ? "modelResult" : "movementResult";
+async function importClip(model, example = false, session = false) {
+  const input = get(session ? "sessionFile" : model ? "stl" : "movement");
+  const result = session ? "sessionResult" : model ? "modelResult" : "movementResult";
   const file = example ? {name:"Example elbow bends.csv"} : input.files[0];
   if (!file) return feedback(result, "Choose a file first.", true);
-  get("standalone").disabled = get("importMovement").disabled = get("tryExample").disabled = true;
+  get("openSession").disabled = get("standalone").disabled = get("importMovement").disabled = get("tryExample").disabled = true;
   feedback(result, "Preparing " + file.name + "…");
   try {
     let scene;
@@ -117,7 +121,7 @@ async function importClip(model, example = false) {
       scene = await readScene(file);
     } else throw Error("Select a .csv, .json or .json.gz file.");
 
-    const key = model ? "local-model" : "local-motion";
+    const key = model ? "local-model" : session ? "local-session" : "local-motion";
     const select = get("clip");
     let option = select.querySelector('[value="' + key + '"]');
     if (!option) {
@@ -134,14 +138,17 @@ async function importClip(model, example = false) {
     dashboardPage(false);
     get("livePage").scrollTop = 0;
   } catch (error) {
+    input.value = "";
     feedback(result, ["NotFoundError", "NotReadableError"].includes(error.name)
       ? "Cannot read the file. Choose a local copy and try again." : error.message, true);
   } finally {
-    get("standalone").disabled = get("importMovement").disabled = get("tryExample").disabled = false;
+    get("openSession").disabled = get("standalone").disabled = get("importMovement").disabled = get("tryExample").disabled = false;
   }
 }
 
 function setupSettings() {
+  get("openSession").onclick = () => get("sessionFile").click();
+  get("sessionFile").onchange = () => importClip(false, false, true);
   get("settingsTab").onclick = () => dashboardPage(true);
   get("liveTab").onclick = () => dashboardPage(false);
   get("port").value = configuration.lastPort;

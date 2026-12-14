@@ -69,3 +69,66 @@ canvas { top:40px; height:calc(100% - 68px) }
  section { grid-row:1 }
  #source { font-size:0 }
 }
+
+#openSession { width:100%; margin-top:5px }
+#sessionResult,#rawResult { margin:5px 0; font-size:12px; overflow-wrap:anywhere }
+#sessionResult[data-error=true],#rawResult[data-error=true] { color:#ffb59e }
+#sleeveStrips { overflow-wrap:anywhere }
+main.review {
+  grid-template-columns:clamp(210px,19vw,310px) minmax(0,1fr) clamp(220px,21vw,330px);
+  grid-template-rows:minmax(0,1fr) clamp(201px,30vh,325px);
+  background:#101822; --base:#18232f; --edge:#364456; --accent:#136ca6; --light:#80daca;
+}
+.review .toolbar strong { display:none }
+.review .toolbar { gap:6px }
+.review button:not(.primary):not([aria-pressed=true]):not(#play),.review select { background:#263747 }
+.review .hint { font-size:11px }
+#inspector,#signals { background:var(--base); border-radius:6px; min-height:0; min-width:0 }
+#inspector { overflow:auto; padding:13px; scrollbar-width:thin }
+#inspector p { margin:5px 0; font-size:12px; overflow-wrap:anywhere }
+#bindingState { color:#ffca85 }
+#mapTitle { font-size:15px }
+#contacts,#chart,#photo { position:static; width:100%; min-height:0; min-width:0 }
+#chart,#contacts { cursor:crosshair; height:100% }
+#contacts { height:clamp(130px,21vh,260px) }
+#amplitude { font-size:21px; font-variant-numeric:tabular-nums; color:var(--light) }
+#inspector button { margin-top:6px; width:100% }
+.key { display:flex; align-items:center; gap:7px; font-size:11px; color:#c6d5e7 }
+#signals { display:grid; grid-column:1/-1; grid-template-columns:clamp(145px,17vw,252px) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) 43px; overflow:hidden }
+#signalLabels { min-width:0; padding:4px 0 20px 12px; display:grid; grid-auto-rows:1fr; align-items:center; min-height:0 }
+#signalLabels div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:1.2 }
+#signalLabels output { display:block; float:none; color:inherit }
+#transportDock { grid-column:1/-1; min-width:0; display:flex; align-items:center; gap:7px; padding:4px 12px; border-top:1px solid var(--edge) }
+#transportDock #transport { display:contents }
+#transportDock #play { width:auto; flex:none; order:-1; min-width:63px }
+#transportDock label { display:flex; gap:8px; align-items:center; margin:0; order:1 }
+#transportDock label:has(#seek) { flex:1; min-width:0 }
+#transportDock #seek { flex:1; min-width:0 }
+#transportDock select { margin:0; width:auto }
+#transportDock #time { width:66px; font-variant-numeric:tabular-nums }
+#signalRange { order:2 }
+#registration { background:#17212e; color:white; border:1px solid #46596d; border-radius:8px; width:min(700px,94vw); max-height:94dvh }
+#registration form { float:right }
+#registration::backdrop { background:#050b13b8 }
+#photo { height:auto; max-height:50vh; object-fit:contain }
+#drawer { display:none }
+#frameEvidence,#trackNote,#heatNote { color:#b4c8d6; font-size:12px }
+@media (max-width:1000px) {
+  main.review { grid-template-columns:minmax(0,1fr) 224px }
+  .review aside { display:none }
+  .review #drawer { display:block }
+  .review.controlsOpen aside { display:flex; position:fixed; inset:5px auto 5px 5px; width:285px; z-index:4; box-shadow:0 2px 16px #000b; overflow:auto }
+  .review.controlsOpen #drawer { position:fixed; top:10px; left:295px; z-index:5 }
+}
+@media (max-width:700px) {
+  main.review { height:auto; grid-template-columns:1fr; grid-template-rows:54dvh 225px auto }
+  .review #signals { grid-row:2; grid-template-columns:112px minmax(0,1fr) }
+  .review #inspector { grid-row:3 }
+  #transportDock { gap:3px; padding:2px }
+  #transportDock label { font-size:0; gap:0 }
+  #transportDock #time { font-size:12px; width:54px }
+  #transportDock select { font-size:12px }
+  #transportDock #play { min-width:47px }
+  #signalLabels { padding-left:5px }
+}

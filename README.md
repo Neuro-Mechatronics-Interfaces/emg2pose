@@ -162,6 +162,11 @@ run `.\scripts\live_upper_body.ps1` and open [Pose Studio](http://127.0.0.1:8765
 Use one launcher at a time. Set `EMG2POSE_EXO_VIEWER` to the Exo folder containing
 `viewer.js` and `demo/export_myohand.py` if it isn't discovered automatically.
 
+For recorded experiments, select **Playback → Open session** and choose a
+prepared Pose Studio v1 JSON or JSON.gz file. Sleeve scenes open a linked
+inspector. The **Controls** button opens the side panel on smaller screens.
+Camera capture and UDP senders can be offline during playback.
+
 For a new checkout, run these commands from the project root in PowerShell.
 
 ```powershell
@@ -246,8 +251,8 @@ Open the generated `index.html` in a WebGL2 browser. The upper-body composition 
 
 ### Interactive Pose Studio
 
-The Session controls stay visible above the **Live** and **Settings** tabs.
-Use **Live** for display layers, manual joint controls and playback.
+The Session controls sit above the **Controls** and **Settings** tabs.
+Use **Controls** for display layers, manual joint controls and playback.
 Camera and **Fit view** stay above the model. **Settings** includes four panels.
 
 - **Stream connection** remembers the applied UDP port and whether the listener
@@ -330,5 +335,58 @@ to specify the local MyoVerse GLB for those arm-only surfaces.
 Supply `--sleeve-recording path/to/sleeve-overlay.npz` alongside `--arm-recording` to render a synchronized forearm sleeve. **Strip placement** shows the CAD pattern by strip and **Recorded RMS** colors the contacts using recorded EMG magnitude on a fixed scale. The wrist defines the axial origin, the elbow sets the proximal axis, and the neutral brachioradialis route anchors the middle strip. Contact and backing vertices are cast onto the skin and move with the same triangles as the arm bends and twists. The default fit centers the sleeve between wrist and elbow, with equal strip-center spacing around each modeled cross-section. Use `--sleeve-wrist-offset-mm` and `--sleeve-roll-deg` to apply measured placement offsets. The Session 9 overlay uses nominal pad order for Port A pending a recording-specific wiring check. Keep the derived overlay and participant data outside Git.
 
 Use `--sleeve-placement path/to/placement.json` to load a video-derived fit for the same arm archive. The fit transfers the observed sleeve endpoints as fractions of the wrist-to-elbow interval and adjusts ring rotation along the forearm. The modeled spacing still uses the CAD strip geometry where the backing is hidden.
+
+#### Linked sleeve review
+
+Select a dot in the 3D view, on the flat map or in the channel list. The
+white highlight identifies the selection. Gray contacts and breaks in traces
+indicate unavailable samples. The flat map uses the original CAD coordinates
+when present. Older scenes without those coordinates show acquisition order.
+Measured RMS uses a fixed µV scale. **Interpolated RMS** shades the backing
+using up to three nearby contacts on the closest strip within 18 model mm,
+weighted by inverse squared distance. It leaves unsupported or invalid
+neighborhoods gray. Muscle shapes and tendon paths show model geometry.
+
+Click or drag a trace to seek. Frame buttons step between camera samples.
+Use **Next valid signal** to jump over missing EMG. Between captures the
+viewer interpolates RMS only when both endpoints are valid. The sleeve median
+uses valid contacts at each capture. The optical tip gap uses the thumb and
+index landmarks before model fitting. A dotted trace and * flag reconstructed
+tips. **Follow forearm** tracks the elbow–wrist axis. **Fit view** restores
+the scene camera. For a camera-fitted sleeve, check both the fit evidence
+and the independent pad assignments before interpreting spatial patterns.
+
+To create a reusable session from a prepared take, run the following from
+the checkout with the original arm skin available. Choose a new destination
+outside Git. For a continuous short clip use the corresponding
+`--arm-recording`, `--sleeve-recording` and `--sleeve-placement` options.
+
+```powershell
+python scripts/pose_studio.py --full-recording ../Data/timeline.npz --full-sleeve-recording ../Data/sleeve.npz --full-sleeve-placement ../Data/placement.json --export-session ../Results/take.pose.json.gz
+```
+
+Optional scene data lives in `inspection`. All per-frame vectors follow
+`times` exactly and use JSON null for missing values. Keep the session and
+any embedded camera imagery private.
+
+- `frameIds`, `gapMm` and `estimated` describe camera IDs, optical tip distance
+  and reconstruction flags. `timing` describes clock evidence and filtering.
+  Trial markers in `events` use `label` and `time` in replay seconds.
+- Each entry in `tracks` has a `name`, `units` and `values`. Add `prediction`
+  and `model` to compare paired predictions, sharing a vertical scale and
+  showing absolute error. Supply values only at matching, valid evaluation
+  frames. Use **Next matched interval** to find them.
+- `cameras` stores labeled camera observations with a zero-based scene
+  `index`, base64 `jpeg`, optional `pixelScale` and `points`. Each point has
+  a `name`, `observed` and `projected` pixel pair in original crop coordinates.
+  `fitNote` describes calibration and whether frames were held out.
+- `native` can describe contiguous Intan RHD chunks with 32-bit counters
+  followed by channel-major unsigned 16-bit samples. Set `rateHz`, `gainUv`,
+  zero-based `columns` in sleeve order, verified `interval` in seconds, and
+  camera seconds = `offset + counter * step`. Each chunk requires `file`,
+  `sha256`, `first` counter, `header` and `block` byte sizes, `samples` per
+  block and `blocks`. **Link native EMG** checks file hashes and counters
+  locally, with a 512 MiB total limit. The native lane rescales to the
+  visible interval and preserves sample extrema when zoomed out.
 
 Use `--full-recording path/to/timeline.npz` for an entire captured take, or `--full-scene path/to/timeline.json.gz` for an already-baked replay. The full take becomes the initial clip. Its playback status reports when joints hold their last pose, the torso uses a reference, or hand points come from reconstruction. For a live bake, `--full-sleeve-recording` and `--full-sleeve-placement` accept matching full-take sleeve data.

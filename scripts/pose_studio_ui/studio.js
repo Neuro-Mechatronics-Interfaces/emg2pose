@@ -72,13 +72,26 @@ async function show(next, force = false) {
     activeBodyScene = upper ? scene : null;
     const surface = upper ? selectedSurface(scene) : null;
     nameSurface(surface);
-    const retired = scene.skin?.profile !== "makehuman-male-v1" &&
+    const retired = !scene.skin?.sleeve && scene.skin?.profile !== "makehuman-male-v1" &&
       scene.skin?.tracks.some(track => ["skin/neck", "skin/head"].includes(track));
-    window.poseRenderer.install(surface ? {...scene, skin: surface} : retired ? {...scene, skin:null} : scene, recordedArm);
-    get("displayGroup").hidden = !upper;
+    let installed = scene;
+    if (scene.skin?.sleeve) {
+      const skin = AnatomyGeometry.replaySkin(scene.skin, scene.tracks, scene.times.length);
+      StudioInspection.validate(scene.inspection, scene.times, skin.sleeve);
+      installed = {...scene, skin};
+    } else if (surface || retired) installed = {...scene, skin:surface};
+    window.poseRenderer.install(installed, recordedArm);
+    get("displayGroup").hidden = !upper && !scene.skin?.sleeve;
+    if (scene.skin?.sleeve) {
+      get("maleSkin").hidden = get("alignment").hidden = false;
+      get("maleSkin").textContent = "Arm skin";
+      get("maleSkin").title = "Skin registered to this sleeve";
+      for (const button of get("displays").querySelectorAll("button"))
+        button.setAttribute("aria-pressed", String(button.dataset.display === "skin"));
+    }
     get("source").textContent = mode === "stream" ? "Streamed · UDP " + configuration.streamPort :
       mode === "pose" ? "Manual pose" : get("clip").selectedOptions[0].textContent;
-    get("displays").hidden = !upper;
+    get("displays").hidden = get("displayGroup").hidden;
     if (upper) chooseDisplay(!surface && ["skin", "alignment"].includes(display) ? "muscles" : display);
     get("regions").hidden = !upper || scene.model !== "myofullbody";
     if (!get("regions").hidden) showRegions();
@@ -246,7 +259,7 @@ async function initialize() {
   get("streamMode").onclick = () => show("stream");
   get("neutral").onclick = () => { resetNeutral = true; };
   get("regions").onchange = showRegions;
-  await show(configuration.streamPort ? "stream" : "playback");
+  await show(configuration.streamPort && !configuration.full && !configuration.arm && !configuration.hand ? "stream" : "playback");
   if (configuration.connectionError || configuration.library.error) dashboardPage(true);
   if (get("rigResult").dataset.error === "true") {
     dashboardPage(true);
