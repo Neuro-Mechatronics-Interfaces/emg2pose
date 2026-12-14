@@ -1,0 +1,17 @@
+[hidden] { display: none !important; }
+:root { font-family: "Segoe UI", system-ui, sans-serif; }
+aside { padding: 20px; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 14px 0; }
+.tabs button[aria-pressed="true"] { color: #101823; background: #8be0df; border-color: #8be0df; font-weight: 600; }
+#description { min-height: 2.9em; }
+#posePanel, #playbackPanel { margin-top: 12px; padding: 12px 0; border-block: 1px solid #354658; }
+#jointControls details { margin: 8px 0; }
+#jointControls output { color: #99e5e3; }
+#skinControls output { float: right; color: #99e5e3; font-variant-numeric: tabular-nums; }
+#motionStatus { margin: .35rem 0; min-height: 2em; color: #bbcad6; font-size: .8rem; }
+#sleeveLegend { display: flex; align-items: center; gap: .45em; margin: .5em 0; font-size: .8rem; }
+.rms-scale { flex: 1; height: .45rem; border-radius: .5rem; background: linear-gradient(90deg, #2e91d6, #5edec4, #ff8c36); }
+#sleeveControls details { font-size: .83rem; }
+#sleeveStrips { padding-left: 1rem; }
+#surfaceNote { color: #bbcad6; font-size: .82rem; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #8be0df; outline-offset: 3px; }

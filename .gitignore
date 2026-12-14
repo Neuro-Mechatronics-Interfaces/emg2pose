@@ -34,6 +34,10 @@ models/third_party/
 
 # Local scientific reports, hardware files and configuration
 *.html
+!/scripts/pose_studio_ui/index.html
+*.poly5
+*.Poly5
+*.json.gz
 *.stl
 *.STL
 *.obj

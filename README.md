@@ -16,6 +16,13 @@ emg2hand --help
 
 Keep recordings, experiment results, and third-party model assets outside the repository.
 
+## Facial replay for FaceEMG
+
+The [face visualization guide](docs/face_visualization.md) covers the Python replay backend,
+electrode placement, synchronization and optional muscle atlas. The desktop controls live
+in a separate FaceEMG checkout with the Recorded 3D tab. The backend also supports a
+geometry-only preview with all signal values masked when the placement is unknown.
+
 ## MyoHand desktop tracking
 
 From the repository root, install the optional desktop dependencies with `python -m pip install -e ".[desktop]"`. The viewer uses MuJoCo 3.17.0 and the right-arm models from MyoSim 0.2.5.
@@ -64,8 +71,11 @@ even when the hand moves through the capture space.
 python scripts/live_myohand.py udp --model myoarm --palm-orientation
 ```
 
-For MAVIS, enable MediaPipe **Hands** and **Body** with calibrated cameras and
-start its `mavis_to_myohand.py --myoarm` bridge. The bridge forwards the right
+In the MAVIS multi-camera dashboard, enable **Body** with calibrated cameras.
+Use MediaPipe or, on builds with the optional RTMPose backend, select RTMPose.
+Enable UDP streaming,
+then run `python examples/03_streaming/mavis_to_myohand.py --myoarm` from the MAVIS
+checkout. Enable **Hands** to include wrist and finger tracking. The bridge forwards the right
 hand and right arm, with shoulders and hips for torso alignment. MyoArm also accepts this protocol
 from other programs. A `myohand.pose.v1` packet can include
 `body_landmark_order: "mediapipe_pose_33"` and `body_landmarks_m` with 33 XYZ
@@ -142,3 +152,42 @@ python scripts/live_myohand.py synthetic --model myoarm
 ```
 
 Enable **Show muscle and tendon paths** in the picker or pass `--muscles`. Enable **Color paths by estimated muscle use** or pass `--muscle-heat` to color paths from cool to warm as the model moves. The heat index uses smoothed pose derivatives and highlights tendons whose modeled pull aligns with the motion-related inverse-dynamics torque. It decays during a hold or after the stream stops. It is a unitless visualization. Measured temperature, muscle activation, and tendon force require separate evidence. The overlay works in both kinematic and dynamic view modes.
+
+### Explore the upper body and full body
+
+```powershell
+python scripts/anatomy_viewer.py --physics --output build/myosim-upper-body
+python scripts/anatomy_viewer.py --physics --model full --output build/myosim-full-body
+```
+
+Open the generated `index.html` in a WebGL2 browser. The upper-body composition includes both articulated arms and hands, the muscled torso, and the rigid skull and cervical-spine meshes. The full-body composition adds the legs. Use the layer controls to inspect tendon paths and individual regions. `--physics` uses virtual pose control through MuJoCo dynamics before export. The page plays the resulting trajectory and uses the viewer assets from the sibling `NML_Hand_Exo` checkout.
+
+### Interactive Pose Studio
+
+Install the desktop dependencies above and place the NML_Hand_Exo checkout next to
+emg2pose, or set `EMG2POSE_EXO_VIEWER` to its `viewer` directory. The exporter imports
+Python helpers from that checkout. The renderer integration was tested with Exo
+revision `62e81f5`. Pose Studio runs from the source checkout.
+
+Start the local studio with a simulated upper-body clip, or add a recording.
+
+```powershell
+python scripts/pose_studio.py
+python scripts/pose_studio.py --recording path/to/landmark_orientation.npz --trial 114
+```
+
+Open `http://127.0.0.1:8765/` in Edge or Chrome. The studio starts on the recorded hand and wrist replay when a recording is supplied. Use **Clip** to switch recordings, then scrub the timeline or slow playback.
+
+Add `--arm-recording path/to/clip.npz` to start on a synchronized right-arm replay. The archive needs a scalar text `label`, `time_s` in capture seconds, and `body_landmarks_m` and `hand_landmarks_m` arrays with 33 MediaPipe body and 21 right-hand points per frame, respectively, in the same calibrated metre frame. Use an evenly sampled continuous clip with both shoulders, the right elbow, at least one consistent hip, and all 21 hand points including the wrist. **Clip** switches between the 4 Hz zero-phase Butterworth replay and the same optical inputs without the added filter. Both drive the MyoArm inverse kinematics and show the raw cyan landmark overlay registered at the right shoulder.
+
+**Live pose** exposes named MyoSim finger, wrist, forearm, elbow, and shoulder joints on each side. The browser asks the loopback MuJoCo process to evaluate forward kinematics for each pose. The studio uses joint angle sliders in native model ranges. The recorded overlay and browser assets stay on the machine serving the app.
+
+**Anatomy layers** has visibility and opacity controls for the skeleton regions, muscle volumes, musculotendon paths, passive tendons, and tracked landmarks available in each clip. The muscle surfaces use distinct belly shapes and thinner attachments along the native MyoSim paths. Their dimensions and thickness changes are illustrative. **Skin overlay** fades the smoothed, generic avatar surface over the internal anatomy. The skin deforms with the same pose using the rig from the sibling `myoverse_app/app/assets/web/avatar.glb`. Use `--skin-avatar` to point to that rig in a different location. Recorded arm clips open with the skin at 32% opacity and the arm muscles visible.
+
+Supply `--sleeve-recording path/to/sleeve-overlay.npz` alongside `--arm-recording` to render a synchronized forearm sleeve. **Strip placement** shows the CAD pattern by strip and **Recorded RMS** colors the contacts using recorded EMG magnitude on a fixed scale. The wrist defines the axial origin, the elbow sets the proximal axis, and the neutral brachioradialis route anchors the middle strip. Contact and backing vertices are cast onto the skin and move with the same triangles as the arm bends and twists. The default fit centers the sleeve between wrist and elbow, with equal strip-center spacing around each modeled cross-section. Use `--sleeve-wrist-offset-mm` and `--sleeve-roll-deg` to apply measured placement offsets. The Session 9 overlay uses nominal pad order for Port A pending a recording-specific wiring check. Keep the derived overlay and participant data outside Git.
+
+Use `--sleeve-placement path/to/placement.json` to load a video-derived fit for the same arm archive. The fit transfers the observed sleeve endpoints as fractions of the wrist-to-elbow interval and adjusts ring rotation along the forearm. The modeled spacing still uses the CAD strip geometry where the backing is hidden.
+
+The **Avatar** selector switches between the Male and Female surfaces in place. Male is the default. Both follow the same joints and electrode positions. The skin uses rig mesh bounds at the skull, neck and sacrum, the native fingertip sites, and a clearance fit around the moving arm muscles. **Inspect physical depth** displays the true depth relationship between the skin and internal surfaces.
+
+Use `--full-recording path/to/timeline.npz` for an entire captured take, or `--full-scene path/to/timeline.json.gz` for an already-baked replay. The full take becomes the initial clip. Its playback status reports when joints hold their last pose, the torso uses a reference, or hand points come from reconstruction. For a live bake, `--full-sleeve-recording` and `--full-sleeve-placement` accept matching full-take sleeve data.

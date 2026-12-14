@@ -89,11 +89,15 @@ def incoming_pose(message):
 
 
 class Tracking:
-    def __init__(self, tracker_alignment, model_name="myohand", *, palm_orientation=False, muscle_driven=False):
+    def __init__(self, tracker_alignment, model_name="myohand", *, palm_orientation=False, muscle_driven=False,
+                 finger_segment_lengths_m=None):
         if muscle_driven and model_name != "myohand":
             raise ValueError("Muscle-driven tracking requires MyoHand")
+        if muscle_driven and finger_segment_lengths_m is not None:
+            raise ValueError("Calibrated finger geometry is available for kinematic tracking only")
         self.muscle_hand = MuscleHand() if muscle_driven else None
-        self.pose_model = self.muscle_hand.pose if self.muscle_hand else PoseModel(model_name)
+        self.pose_model = (self.muscle_hand.pose if self.muscle_hand else
+                           PoseModel(model_name, finger_segment_lengths_m=finger_segment_lengths_m))
         self.model, self.data = self.pose_model.model, self.pose_model.data
         self.target = self.pose_model.base.copy()
         self.subject_id = None
@@ -109,7 +113,12 @@ class Tracking:
         self.palm_orientation = palm_orientation
         self.wrist_source = None
         self.reset_wrist()
+        self.landmark_initialized = np.zeros(len(self.pose_model.groups), dtype=bool)
         self.clipped = 0
+
+    def reset_landmark_fit(self):
+        """Keep the last pose as a seed and give the next optical fit time to converge."""
+        self.landmark_initialized.fill(False)
 
     def reset_wrist(self):
         self.neutral = None
@@ -219,6 +228,7 @@ class Tracking:
             valid = np.isfinite(lengths) & (lengths > .001)
             count = int(valid.sum())
             if count < 2:
+                self.landmark_initialized[digit] = False
                 continue
             desired = segments[valid] / lengths[valid, None]
             rows = np.repeat(valid, 3)
@@ -235,11 +245,15 @@ class Tracking:
 
             lo, hi = self.pose_model.lo[indices], self.pose_model.hi[indices]
             start_q = np.clip(previous, lo + .001, hi - .001)
-            fit = least_squares(error, start_q, jac=jacobian, bounds=(lo, hi), max_nfev=10, gtol=1e-4)
+            warm = self.landmark_initialized[digit]
+            fit = least_squares(error, start_q, jac=jacobian, bounds=(lo, hi),
+                                max_nfev=10 if warm else 48, gtol=1e-4)
             residual = fit.fun[:count * 3].reshape(-1, 3)
             angles = 2 * np.arcsin(np.clip(np.linalg.norm(residual, axis=1) / 2, 0, 1))
-            if np.isfinite(fit.x).all() and np.sqrt(np.mean(angles**2)) < np.deg2rad(25):
+            if ((warm or fit.success) and np.isfinite(fit.x).all()
+                    and np.sqrt(np.mean(angles**2)) < np.deg2rad(25)):
                 self.target[indices] = fit.x
+                self.landmark_initialized[digit] = True
                 accepted += 1
         return accepted
 
@@ -257,6 +271,7 @@ class Tracking:
             self.arm_stream = False
             self.wrist_source = None
             self.reset_wrist()
+            self.reset_landmark_fit()
             if self.muscle_hand:
                 self.muscle_hand.clear_target()
         indices = set()
@@ -279,7 +294,11 @@ class Tracking:
                 origin, basis = palm_frame(landmarks)
             except ValueError:
                 pass
-        digits = self.solve_landmarks(landmarks, origin, basis, indices) if basis is not None else 0
+        if basis is None:
+            self.reset_landmark_fit()
+            digits = 0
+        else:
+            digits = self.solve_landmarks(landmarks, origin, basis, indices)
         if landmarks is not None:
             status.append(f"landmark digits {digits}/5")
             if basis is None:
@@ -695,6 +714,8 @@ def main():
                     rejected += 1
             if newest is not None:
                 try:
+                    if now - last_valid > .5:
+                        tracking.reset_landmark_fit()
                     status = tracking.update(*newest[1:])
                     if heat is not None:
                         heat.observe(tracking.target, now)

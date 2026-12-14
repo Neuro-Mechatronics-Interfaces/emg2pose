@@ -9,7 +9,8 @@ pytest.importorskip("mujoco")
 pytest.importorskip("myo_sim")
 
 from emg2hand.live_muscle_heat import MotionHeat
-from emg2hand.live_pose_models import WRIST, palm_frame
+from emg2hand.hand_geometry import estimate_segment_lengths
+from emg2hand.live_pose_models import WRIST, PoseModel, palm_frame
 from emg2hand.optical_arm import MODEL_TORSO
 from scipy.spatial.transform import Rotation
 from scripts import live_myohand
@@ -20,6 +21,49 @@ from scripts.live_myohand import Tracking, incoming_pose, synthetic
 def packets():
     source = Tracking(None)
     return [synthetic(source, i, i / 30, True) for i in range(49)]
+
+
+def test_landmark_fit_restores_initial_iteration_budget_after_dropout(monkeypatch, packets):
+    fit = live_myohand.least_squares
+    budgets = []
+
+    def observe(*args, **kwargs):
+        if "bounds" in kwargs:
+            budgets.append(kwargs["max_nfev"])
+        return fit(*args, **kwargs)
+
+    monkeypatch.setattr(live_myohand, "least_squares", observe)
+    tracking = Tracking(None)
+    measurements = incoming_pose(packets[12])[1:]
+    tracking.update(*measurements)
+    assert budgets == [48] * 5
+    assert tracking.landmark_initialized.all()
+    budgets.clear()
+    tracking.update(*measurements)
+    assert budgets == [10] * 5
+    tracking.update(None, np.full((21, 3), np.nan), None)
+    budgets.clear()
+    tracking.update(*measurements)
+    assert budgets == [48] * 5
+
+
+def test_finger_geometry_resizes_chains_and_bone_meshes():
+    import mujoco
+
+    native = PoseModel("myohand")
+    mujoco.mj_kinematics(native.model, native.data)
+    points = native.world_points(native.data)
+    calibration = np.repeat(points[None], 40, axis=0)
+    lengths = .87 * estimate_segment_lengths(calibration)
+    calibrated = PoseModel("myohand", finger_segment_lengths_m=lengths)
+    mujoco.mj_kinematics(calibrated.model, calibrated.data)
+    fitted = calibrated.world_points(calibrated.data)
+    np.testing.assert_allclose(estimate_segment_lengths(np.repeat(fitted[None], 40, axis=0)), lengths)
+    np.testing.assert_allclose(fitted[[0, 1, 5, 9, 13, 17]], points[[0, 1, 5, 9, 13, 17]])
+    mesh = native.model.mesh("2proxph_r").id
+    begin = native.model.mesh_vertadr[mesh]
+    end = begin + native.model.mesh_vertnum[mesh]
+    assert not np.allclose(calibrated.model.mesh_vert[begin:end], native.model.mesh_vert[begin:end])
 
 
 def test_viewer_controls_show_shortcuts_and_wrist_feedback_with_heat(monkeypatch):

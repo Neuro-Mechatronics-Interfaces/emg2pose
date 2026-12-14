@@ -57,13 +57,15 @@ def palm_motion(reference, current):
 
 
 class PoseModel:
-    def __init__(self, name, *, support_wrist=False):
+    def __init__(self, name, *, support_wrist=False, finger_segment_lengths_m=None):
         import myo_sim
 
         if version("myo-sim") != "0.2.5":
             raise ValueError("Desktop model bindings require myo-sim 0.2.5")
         if support_wrist and name != "myohand":
             raise ValueError("Neutral wrist support is available for MyoHand only")
+        if finger_segment_lengths_m is not None and (name != "myohand" or support_wrist):
+            raise ValueError("Finger geometry calibration requires a kinematic MyoHand")
         supports = set()
         if name == "myoarm":
             spec = myo_sim.load_spec(MODEL_NAMES[name])
@@ -113,6 +115,10 @@ class PoseModel:
             (*model.jnt_bodyid[anchors], model.site_bodyid[tip])
             for anchors, tip in zip(self.digit_anchors, self.tips)
         ]
+        if finger_segment_lengths_m is not None:
+            from .hand_geometry import rescale_finger_segments
+
+            rescale_finger_segments(model, self.data, self.digit_anchors, self.tips, finger_segment_lengths_m)
         mj.mj_kinematics(model, self.fit)
         self.digit_origin, self.digit_basis = palm_frame(self.world_points(self.fit))
         self.point_jacobian = np.empty((3, model.nv))

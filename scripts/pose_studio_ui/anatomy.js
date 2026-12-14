@@ -1,0 +1,307 @@
+"use strict";
+
+const AnatomyGeometry = (() => {
+  const skinLayer = "Avatar skin";
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]];
+  const delta = (a, b) => a.map((x, i) => x - b[i]);
+  function unit(vector) {
+    const length = Math.hypot(...vector);
+    return length > 1e-6 ? vector.map(value => value / length) : [0, 0, 0];
+  }
+  function floats(serialized) {
+    return new Float32Array(Uint8Array.from(atob(serialized), char => char.charCodeAt(0)).buffer);
+  }
+  function decodeSkin(raw) {
+    const {tracks} = raw;
+    const faces = floats(raw.faces), local = floats(raw.local), weight = floats(raw.weight), bone = floats(raw.bone);
+    const size = weight.length / 4;
+    const inverse = raw.inverseFrames ? floats(raw.inverseFrames) : null;
+    const rest = raw.restPoints ? floats(raw.restPoints) : null;
+    if (!size || !Number.isInteger(size) || local.length !== size * 12 || bone.length !== size * 4 ||
+        faces.length % 3 || !faces.every(i => Number.isInteger(i) && i >= 0 && i < size) ||
+        !bone.every(i => Number.isInteger(i) && i >= 0 && i < tracks.length) ||
+        (inverse && (inverse.length !== tracks.length * 16 || rest?.length !== size * 3))) {
+      throw Error("Invalid avatar skin binding");
+    }
+    return {tracks, faces, local, weight, bone, inverse, rest, positions: new Float32Array(size * 3),
+      normals: new Float32Array(size * 3), vertices: new Float32Array(faces.length * 6)};
+  }
+
+  function dualQuaternion(matrix) {
+    const a = matrix;
+    const trace = a[0] + a[5] + a[10];
+    let x, y, z, w;
+    if (trace > 0) {
+      const d = Math.sqrt(1 + trace) * 2;
+      x = (a[6] - a[9]) / d; y = (a[8] - a[2]) / d; z = (a[1] - a[4]) / d; w = d / 4;
+    } else if (a[0] > a[5] && a[0] > a[10]) {
+      const d = Math.sqrt(1 + a[0] - a[5] - a[10]) * 2;
+      x = d / 4; y = (a[1] + a[4]) / d; z = (a[2] + a[8]) / d; w = (a[6] - a[9]) / d;
+    } else if (a[5] > a[10]) {
+      const d = Math.sqrt(1 + a[5] - a[0] - a[10]) * 2;
+      x = (a[1] + a[4]) / d; y = d / 4; z = (a[6] + a[9]) / d; w = (a[8] - a[2]) / d;
+    } else {
+      const d = Math.sqrt(1 + a[10] - a[0] - a[5]) * 2;
+      x = (a[2] + a[8]) / d; y = (a[6] + a[9]) / d; z = d / 4; w = (a[1] - a[4]) / d;
+    }
+    [x, y, z, w] = unit([x, y, z, w]);
+    const tx = a[12] / 2, ty = a[13] / 2, tz = a[14] / 2;
+    return [x, y, z, w, w * tx + ty * z - tz * y, w * ty + tz * x - tx * z,
+      w * tz + tx * y - ty * x, -tx * x - ty * y - tz * z];
+  }
+
+  function deformSkin(skin, matrices) {
+    const {local, weight, bone, inverse, rest, positions} = skin;
+    if (!inverse) {
+      positions.fill(0);
+      for (let i = 0; i < weight.length; i++) {
+        const influence = weight[i];
+        if (!influence) continue;
+        const vertex = (i >> 2) * 3, offset = i * 3, matrix = matrices[bone[i]];
+        for (let j = 0; j < 3; j++) {
+          positions[vertex + j] += influence * (matrix[j] * local[offset] + matrix[4 + j] * local[offset + 1] +
+            matrix[8 + j] * local[offset + 2] + matrix[12 + j]);
+        }
+      }
+      return;
+    }
+    // Blend relative rigid transforms in dual-quaternion space to preserve
+    // the soft-tissue volume across elbows, wrists, and finger bends.
+    const joints = matrices.map((matrix, i) => dualQuaternion(
+      ReplayScene.multiply(matrix, inverse.subarray(i * 16, i * 16 + 16))));
+    for (let vertex = 0; vertex < positions.length / 3; vertex++) {
+      const i = vertex * 4, k = vertex * 3, first = joints[bone[i]];
+      let x = 0, y = 0, z = 0, w = 0, dx = 0, dy = 0, dz = 0, dw = 0;
+      for (let j = i; j < i + 4; j++) {
+        if (!weight[j]) continue;
+        const q = joints[bone[j]];
+        const sign = (first[0] * q[0] + first[1] * q[1] + first[2] * q[2] + first[3] * q[3]) < 0 ? -1 : 1;
+        const gain = sign * weight[j];
+        x += gain * q[0]; y += gain * q[1]; z += gain * q[2]; w += gain * q[3];
+        dx += gain * q[4]; dy += gain * q[5]; dz += gain * q[6]; dw += gain * q[7];
+      }
+      const length = Math.hypot(x, y, z, w);
+      x /= length; y /= length; z /= length; w /= length;
+      dx /= length; dy /= length; dz /= length; dw /= length;
+      const px = rest[k], py = rest[k + 1], pz = rest[k + 2];
+      const cx = y * pz - z * py, cy = z * px - x * pz, cz = x * py - y * px;
+      positions[k] = px + 2 * (w * cx + y * cz - z * cy + w * dx - dw * x - dy * z + dz * y);
+      positions[k + 1] = py + 2 * (w * cy + z * cx - x * cz + w * dy - dw * y - dz * x + dx * z);
+      positions[k + 2] = pz + 2 * (w * cz + x * cy - y * cx + w * dz - dw * z - dx * y + dy * x);
+    }
+  }
+
+  function guardArmSkin(skin, poses, muscles) {
+    if (!muscles?.length) return;
+    const {tracks, weight, bone, positions} = skin;
+    const rows = 19, sectors = 24;
+    const deltaSkin = new Float32Array(positions.length);
+    for (const side of ["r", "l"]) {
+      const vector = name => poses.get("skin/" + name + "_" + side)?.slice(12, 15);
+      const humerus = vector("humerus"), ulna = vector("ulna"), wrist = vector("lunate");
+      if (!humerus || !ulna || !wrist) continue;
+      for (const [start, end, names, limit] of [
+        [humerus, ulna, ["humerus", "clavicle"], 70],
+        [ulna, wrist, ["ulna", "radius", "lunate"], 59],
+      ]) {
+        const ids = names.map(name => tracks.indexOf("skin/" + name + "_" + side)).filter(id => id >= 0);
+        const segment = delta(end, start);
+        const length = Math.hypot(...segment);
+        const axis = unit(segment);
+        const xaxis = unit(cross(axis, Math.abs(axis[2]) < .8 ? [0, 0, 1] : [1, 0, 0]));
+        const yaxis = cross(axis, xaxis);
+        const grid = new Float32Array(rows * sectors);
+        const dot = (x, y, z, v) => x * v[0] + y * v[1] + z * v[2];
+        const row = v => Math.round((v / length + .08) / 1.16 * (rows - 1));
+        const column = (x, y) => (Math.round(Math.atan2(y, x) * sectors / (2 * Math.PI)) + sectors) % sectors;
+        for (let i = 0; i < muscles.length; i += 6) {
+          const x = muscles[i] - start[0], y = muscles[i + 1] - start[1], z = muscles[i + 2] - start[2];
+          const r = row(dot(x, y, z, axis));
+          if (r < 0 || r >= rows) continue;
+          const rx = dot(x, y, z, xaxis), ry = dot(x, y, z, yaxis), radius = Math.hypot(rx, ry);
+          if (radius >= limit || radius < 10) continue;
+          const at = r * sectors + column(rx, ry);
+          grid[at] = Math.max(grid[at], radius + 2.8);
+        }
+        for (let i = 0; i < positions.length / 3; i++) {
+          let share = 0;
+          for (let j = 4 * i; j < 4 * i + 4; j++) if (ids.includes(bone[j])) share += weight[j];
+          if (share < .16) continue;
+          const at = 3 * i;
+          const x = positions[at] - start[0], y = positions[at + 1] - start[1], z = positions[at + 2] - start[2];
+          const r = row(dot(x, y, z, axis));
+          if (r < 0 || r >= rows) continue;
+          const rx = dot(x, y, z, xaxis), ry = dot(x, y, z, yaxis), radial = Math.hypot(rx, ry);
+          if (radial < 8 || radial > limit) continue;
+          const c = column(rx, ry);
+          let clearance = 0;
+          for (let dr = -1; dr <= 1; dr++) {
+            if (r + dr < 0 || r + dr >= rows) continue;
+            for (let dc = -2; dc <= 2; dc++) {
+              const neighbor = grid[(r + dr) * sectors + (c + dc + sectors) % sectors];
+              clearance = Math.max(clearance, (neighbor - radial) * (1 - .23 * Math.abs(dr) - .20 * Math.abs(dc)));
+            }
+          }
+          const step = Math.min(clearance, 19) * Math.min(1, (share - .16) / .55) / radial;
+          for (let j = 0; j < 3; j++) deltaSkin[at + j] += step * (rx * xaxis[j] + ry * yaxis[j]);
+        }
+      }
+    }
+    for (let i = 0; i < positions.length; i++) positions[i] += deltaSkin[i];
+  }
+
+  function skinVertices(skin, poses, armMuscleVertices) {
+    const {tracks, faces, positions, normals, vertices} = skin;
+    const matrices = tracks.map(name => poses.get(name));
+    if (matrices.some(matrix => !matrix)) return null;
+    normals.fill(0);
+    deformSkin(skin, matrices);
+    guardArmSkin(skin, poses, armMuscleVertices);
+    for (let i = 0; i < faces.length; i += 3) {
+      const a = faces[i] * 3, b = faces[i + 1] * 3, c = faces[i + 2] * 3;
+      const bx = positions[b] - positions[a], by = positions[b + 1] - positions[a + 1];
+      const bz = positions[b + 2] - positions[a + 2], cx = positions[c] - positions[a];
+      const cy = positions[c + 1] - positions[a + 1], cz = positions[c + 2] - positions[a + 2];
+      const nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+      normals[a] += nx; normals[b] += nx; normals[c] += nx;
+      normals[a + 1] += ny; normals[b + 1] += ny; normals[c + 1] += ny;
+      normals[a + 2] += nz; normals[b + 2] += nz; normals[c + 2] += nz;
+    }
+    for (let i = 0; i < normals.length; i += 3) {
+      const length = Math.hypot(normals[i], normals[i + 1], normals[i + 2]);
+      if (length > 1e-6) {
+        normals[i] /= length; normals[i + 1] /= length; normals[i + 2] /= length;
+      } else {
+        normals[i + 2] = 1;
+      }
+    }
+    for (let i = 0; i < faces.length; i++) {
+      const offset = faces[i] * 3, start = i * 6;
+      for (let j = 0; j < 3; j++) {
+        vertices[start + j] = positions[offset + j];
+        vertices[start + 3 + j] = normals[offset + j];
+      }
+    }
+    return vertices;
+  }
+
+  function decodeSleeve(raw, vertexCount, frameCount) {
+    const indices = floats(raw.indices), weights = floats(raw.weights), contacts = floats(raw.contactIds);
+    const rms = floats(raw.rms), valid = floats(raw.valid), n = raw.channels.length;
+    if (indices.length !== contacts.length * 3 || weights.length !== indices.length ||
+        rms.length !== n * frameCount || valid.length !== rms.length ||
+        !indices.every(i => Number.isInteger(i) && i >= 0 && i < vertexCount) ||
+        !contacts.every(i => Number.isInteger(i) && i >= -1 && i < n)) {
+      throw Error("Invalid sleeve surface binding");
+    }
+    return {...raw, indices, weights, contacts, rms, valid, vertices: new Float32Array(contacts.length * 9)};
+  }
+
+  const quiet = [.18, .57, .84], middle = [.37, .87, .77], high = [1, .55, .21];
+  const stripColors = [[.44, .65, .94], [.54, .76, 1], [.38, .9, .76], [.98, .72, .40], [.98, .56, .46]];
+  function electrodeColor(sleeve, contact, frame, mode) {
+    if (contact < 0) return [.73, .70, .63];
+    if (mode === "placement") return stripColors[sleeve.groups[contact]];
+    const [lo, hi, fraction] = frame, count = sleeve.channels.length;
+    const a = lo * count + contact, b = hi * count + contact;
+    if (!sleeve.valid[a] || !sleeve.valid[b]) return [.47, .46, .45];
+    const energy = sleeve.rms[a] + (sleeve.rms[b] - sleeve.rms[a]) * fraction;
+    const level = Math.min(1, Math.max(0, (energy - sleeve.scale[0]) / (sleeve.scale[1] - sleeve.scale[0])));
+    const low = level < .5 ? quiet : middle, upper = level < .5 ? middle : high;
+    const mix = level < .5 ? level * 2 : level * 2 - 1;
+    return low.map((value, i) => value + (upper[i] - value) * mix);
+  }
+
+  function sleeveVertices(sleeve, skin, frame, mode) {
+    const {indices, weights, contacts, vertices} = sleeve;
+    const position = skin.positions, normal = skin.normals;
+    const colors = Array.from({length: sleeve.channels.length + 1},
+      (_, i) => electrodeColor(sleeve, i - 1, frame, mode));
+    for (let i = 0; i < contacts.length; i++) {
+      const padding = contacts[i] < 0 ? 0.9 : 1.95;
+      const start = i * 9, anchor = i * 3;
+      for (let j = 0; j < 3; j++) {
+        const a = indices[anchor] * 3 + j, b = indices[anchor + 1] * 3 + j, c = indices[anchor + 2] * 3 + j;
+        const u = weights[anchor], v = weights[anchor + 1], w = weights[anchor + 2];
+        const n = u * normal[a] + v * normal[b] + w * normal[c];
+        vertices[start + j] = u * position[a] + v * position[b] + w * position[c] + padding * n;
+        vertices[start + 3 + j] = n;
+        vertices[start + 6 + j] = colors[contacts[i] + 1][j];
+      }
+    }
+    return vertices;
+  }
+
+  function pathPoints(path, frame, livePose) {
+    if (livePose) return livePose.paths[path.id];
+    const [lo, hi, t] = frame;
+    const count = path.count * 3;
+    return Array.from({length: count}, (_, i) => {
+      const a = path.values[lo * count + i], b = path.values[hi * count + i];
+      return a + t * (b - a);
+    });
+  }
+  const sides = 10, bellyRings = 11, tendonRings = 5;
+  const tubeVertices = (bellyRings - 1) * sides * 6;
+  const tendonVertices = 2 * (tendonRings - 1) * sides * 6;
+  const circle = Array.from({length: sides}, (_, i) =>
+    [Math.cos(2 * Math.PI * i / sides), Math.sin(2 * Math.PI * i / sides)]);
+
+  function appendTube(target, start, centers, profile, thickness) {
+    const surface = [];
+    let previous;
+    const rings = centers.length;
+    for (let i = 0; i < rings; i++) {
+      const tangent = unit(delta(centers[Math.min(i + 1, rings - 1)], centers[Math.max(i - 1, 0)]));
+      const reference = previous || (Math.abs(tangent[2]) < .88 ? [0, 0, 1] : [1, 0, 0]);
+      let normal = unit(cross(tangent, reference));
+      if (!normal.some(Boolean)) normal = unit(cross(tangent, [0, 1, .1]));
+      const across = unit(cross(normal, tangent));
+      previous = across;
+      const width = profile(i / (rings - 1));
+      surface.push(circle.map(([c, s]) => {
+        const offset = normal.map((n, axis) => c * n + s * across[axis] * thickness);
+        const outward = unit(normal.map((n, axis) => c * n + s * across[axis] / thickness));
+        return [...centers[i].map((v, axis) => v + offset[axis] * width), ...outward];
+      }));
+    }
+    for (let i = 0; i < rings - 1; i++) for (let j = 0; j < sides; j++) {
+      const k = (j + 1) % sides;
+      const a = surface[i][j], b = surface[i + 1][j], c = surface[i + 1][k], d = surface[i][k];
+      for (const vertex of [a, b, c, a, c, d]) {
+        target.set(vertex, start);
+        start += 6;
+      }
+    }
+    return start;
+  }
+
+  function appendMuscle(belly, tendons, used, path, points) {
+    if (!points) return;
+    const point = t => {
+      const at = t * (path.count - 1), lo = Math.floor(at), mix = at - lo;
+      return [0, 1, 2].map(i => points[lo * 3 + i] * (1 - mix) +
+        points[Math.min(path.count - 1, lo + 1) * 3 + i] * mix);
+    };
+    const centers = (a, b, n) => Array.from({length: n}, (_, i) => point(a + (b - a) * i / (n - 1)));
+    const length = centers(0, 1, path.count).slice(1).reduce((sum, position, i) =>
+      sum + Math.hypot(...delta(position, point(i / (path.count - 1)))), 0);
+    if (length < 3) return;
+    const [a, b, peak, radius, thickness] = path.profile ?? [.10, .75, .45, Math.min(9, length * .03), .78];
+    // Preserve the appearance of volume as the route shortens or lengthens.
+    const width = radius * Math.min(1.16, Math.max(.86, Math.sqrt((path.neutralLengthMm || length) / length)));
+    const cord = Math.min(2.4, Math.max(.75, radius * .15));
+    used.belly = appendTube(belly, used.belly, centers(a, b, bellyRings), t => {
+      const phase = t < peak ? t / peak / 2 : .5 + (t - peak) / (1 - peak) / 2;
+      return cord + (width - cord) * Math.sin(Math.PI * phase) ** .78;
+    }, thickness);
+    used.tendons = appendTube(tendons, used.tendons, centers(.014, a + .01, tendonRings),
+      t => cord * (.62 + .38 * t), .88);
+    used.tendons = appendTube(tendons, used.tendons, centers(b - .01, .989, tendonRings),
+      t => cord * (1 - .42 * t), .88);
+  }
+
+  return {skinLayer, decodeSkin, skinVertices, decodeSleeve, sleeveVertices,
+    pathPoints, tubeVertices, tendonVertices, appendMuscle};
+})();

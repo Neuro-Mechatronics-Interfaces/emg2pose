@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MyoSim Pose Studio</title>
+  <link rel="stylesheet" href="viewer.css">
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="scene.js"></script>
+  <script defer src="anatomy.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+  <main>
+    <aside>
+      <h1>MyoSim Pose Studio</h1>
+      <div class="tabs" aria-label="Studio mode">
+        <button id="playbackMode" aria-pressed="true">Playback</button>
+        <button id="poseMode" aria-pressed="false">Live pose</button>
+      </div>
+      <p id="description" aria-live="polite">Loading anatomy</p>
+      <div id="playbackPanel">
+        <label>Clip
+          <select id="clip">
+            <option value="body">Simulated arm and fingers</option>
+            <option value="hand" hidden>Recorded hand and wrist</option>
+            <option value="arm" hidden>Recorded arm and fingers · 4 Hz</option>
+            <option value="arm-raw" hidden>Recorded arm and fingers · raw input</option>
+            <option value="full" hidden>Full recording</option>
+          </select>
+        </label>
+        <button id="play" disabled>Play</button>
+        <label>Time <output id="time">0.00 s</output>
+          <input id="seek" type="range" min="0" max="0" step="0.001" disabled>
+        </label>
+        <p id="motionStatus" hidden></p>
+        <label>Speed
+          <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+        </label>
+      </div>
+      <fieldset id="sleeveControls" hidden>
+        <legend>Forearm sleeve</legend>
+        <label>Display
+          <select id="sleeveMode">
+            <option value="rms" selected>Recorded RMS · check pad order</option>
+            <option value="placement">Strip placement</option>
+            <option value="none">Hidden</option>
+          </select>
+        </label>
+        <div id="sleeveLegend"><span id="sleeveLow"></span><span class="rms-scale"></span><span id="sleeveHigh"></span></div>
+        <button id="focusSleeve" type="button">Focus forearm</button>
+        <details>
+          <summary>Registration and channels</summary>
+          <p id="sleeveExtent"></p>
+          <p id="sleevePlacement" hidden></p>
+          <p id="sleeveBinding"></p>
+          <ul id="sleeveStrips"></ul>
+        </details>
+      </fieldset>
+      <fieldset id="skinControls" hidden>
+        <legend>Skin overlay</legend>
+        <label id="avatarControls" hidden>Avatar
+          <select id="avatarProfile"><option value="male" selected>Male</option><option value="female">Female</option></select>
+        </label>
+        <label><input type="checkbox" id="skinDepth"> Inspect physical depth</label>
+      </fieldset>
+      <div id="posePanel" hidden>
+        <div class="buttons"><button id="resetPose">Reset pose</button></div>
+        <label>Arm to edit
+          <select id="side"><option value="r">Right arm</option><option value="l">Left arm</option></select>
+        </label>
+        <div id="jointControls"></div>
+      </div>
+      <label>Camera
+        <select id="view"><option value="orbit">Oblique</option><option value="dorsal">Front</option><option value="side">Side</option><option value="palmar">Back</option></select>
+      </label>
+      <button id="fit" disabled>Fit view</button>
+      <fieldset id="layers"><legend>Anatomy layers</legend></fieldset>
+      <p id="surfaceNote" hidden>The skin is generic. Muscle and tendon surfaces are illustrative.</p>
+      <p id="status" role="status"></p>
+      <div hidden>
+        <input id="open" type="file"><input id="stl" type="file"><select id="units"></select><select id="attach"></select>
+        <input id="x"><input id="y"><input id="z"><input id="rx"><input id="ry"><input id="rz">
+        <button id="addStl"></button><button id="clearStl"></button><ul id="stlList"></ul>
+      </div>
+    </aside>
+    <section aria-label="3D anatomy">
+      <canvas id="canvas" tabindex="0" aria-label="Interactive 3D anatomical model"></canvas>
+      <p class="hint">Drag to orbit · scroll to zoom · right drag to pan</p>
+    </section>
+  </main>
+</body>
+</html>

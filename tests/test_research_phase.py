@@ -35,6 +35,7 @@ def test_decoder(dataset):
     d=load_session(dataset,'sub-001','ses-008',0,3);r,p=decoder(d,1,'cpu');assert p['repeat'].shape==(len(d['y']),3,6);assert r['summary']['repeat']['all']['common_scored_coverage']==pytest.approx(d['v'].mean());assert all(not set(f['train_trials'])&set(f['test_trials']) for f in r['folds'])
 
 def test_cli_synthetic_export(dataset,tmp_path):
+    pytest.importorskip("torch", reason="The synthetic export runs the optional neural decoder")
     import shutil,json,subprocess
     root=tmp_path/'project';(root/'Results').mkdir(parents=True);shutil.copytree(dataset/'processed',root/'Results'/'processed')
     cmd=[sys.executable,str(Path(__file__).resolve().parents[1]/'scripts'/'research_phase.py'),'--project-root',str(root),'--sessions','ses-008','--run-id','synthetic-test','--skip-imu','--epochs','1','--device','cpu']
