@@ -45,6 +45,8 @@ class MuscleHand:
     free. Excitation is computed from the simulator state and position targets.
     """
 
+    position_gain = .03
+
     def __init__(self):
         self.pose = PoseModel("myohand", support_wrist=True)
         self.model, self.data = self.pose.model, self.pose.data
@@ -146,7 +148,7 @@ class MuscleHand:
 
         joints = self.joints
         passive_actuation = data.qfrc_actuator[joints] - matrix @ data.act[self.activation_ids]
-        torque = (.03 * (self.reference - data.qpos[joints]) - .0173 * data.qvel[joints]
+        torque = (self.position_gain * (self.reference - data.qpos[joints]) - .0173 * data.qvel[joints]
                   + data.qfrc_bias[joints] - data.qfrc_passive[joints] - passive_actuation)
         hessian = np.ascontiguousarray(matrix.T @ matrix + self._regularization)
         rank = mj.mju_boxQP(self._solution, self._workspace, None, hessian, -(matrix.T @ torque),

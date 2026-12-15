@@ -28,6 +28,45 @@ For recording-disjoint evaluation, use two distinct takes with matched channel i
 - `track_gap` starts from the last measured pose, stationary with zero activation. It resets the simulator, controller and solver for each gap. Fourteen predicted flexion coordinates drive the existing 31-muscle excitation controller. Other digit hinges evolve freely. The simulated finger directions are attached to the predicted palm. Wrist support stays neutral inside the simulator.
 - Simulated activations describe controller behavior. There is no channel-to-muscle assignment, measured muscle force or claim that inverse-fitted coordinates are independent anatomical ground truth.
 
+## Experimental adaptation on a separate recording
+
+Generate the ordinary within-recording predictions in `$Paired` and the
+recording-disjoint predictions in `$HeldOut` using the procedure above.
+Use the same two take indices, channels, calibration and manifest for both.
+Use new external directories for `$Replay` and `$Analysis`. The examples
+use takes 0 and 2. Substitute your own indices in all commands.
+
+```powershell
+python scripts/calibrate_myohand_replay.py "$Paired/take-2" "$HeldOut/take-0" "$Replay/take-0"
+python scripts/calibrate_myohand_replay.py "$Paired/take-0" "$HeldOut/take-2" "$Replay/take-2"
+python scripts/evaluate_hand_selector.py $Paired $HeldOut $Replay $Analysis --takes 0 2
+```
+
+The calibration uses ten disjoint 21-frame clips from the source recording.
+It minimizes flexion error on the recorded angle trajectories, first choosing
+feedback gain and target preview, then force scaling and activation time
+scaling. These effective simulation parameters cannot identify an individual's
+force capacity or tendon mechanics. The preview uses already predicted targets
+inside the same gap. The ordinary live controller retains its original gain
+and excitation bounds.
+
+The selector learns digit-level fingertip error reduction from the source
+take's out-of-fold predictions. It uses duration, digit identity, segment
+length errors, fingertip motion and disagreement between predictions. For
+each supported digit in a gap longer than 300 ms, it chooses the 50/50 blend
+only when the estimated improvement exceeds 0.1 mm. This threshold is a
+heuristic. A missing prediction anywhere in that chain preserves the current
+track. All frames of a digit use one decision for the window.
+
+The test take supplies the EMG and measured flanks for prediction. Only the
+scoring step uses its optical targets inside the gaps. In the analysis CSV,
+`all_mm` compares current, unconditional eligible blending and adaptive
+selection across all scored fingertip samples. `whole_mm` restricts that
+comparison to samples also available to both muscle simulations. The
+`aligned` outputs add the optical endpoint residuals to the positions without
+changing dynamics. Keep the calibration JSON, selection weights, activation
+traces and all derived predictions outside Git.
+
 ## Outputs
 
 `track.npz` holds optical references, native coordinates, masks via NaNs and names. Each `gap-*-fold-*.npz` contains the predictions and their frame indices. Each corresponding `muscle-*.npz` contains integrated timestamps, simulated joint angles, activations in `track.npz` muscle order and retargeted positions. Insufficiently observed windows have no simulated output. These archives contain participant data.
