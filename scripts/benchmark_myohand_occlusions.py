@@ -1,6 +1,6 @@
 """Optional offline comparison against MaViS's saved EMG blackout benchmark.
 
-Needs emg2hand[desktop] and the experimental MaViS blackout module on PYTHONPATH.
+Needs emg2hand[desktop] and the experimental MaViS blackout module installed or on PYTHONPATH.
 The two packages remain independent at install time. Write outside the checkout.
 """
 

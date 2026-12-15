@@ -19,7 +19,13 @@ studio = ["emg2hand[desktop]", "pywebview>=5.4,<7"]
 emg2hand = "emg2hand.cli:main"
 pose-studio = "emg2hand.studio_gui:main"
 [tool.setuptools.data-files]
-"share/emg2hand/scripts" = ["scripts/pose_studio.py", "scripts/pose_stream.py", "scripts/live_myohand.py", "scripts/anatomy_*.py", "scripts/male_surface.py", "scripts/setup_makehuman.py"]
+"share/emg2hand/scripts" = [
+    "scripts/pose_studio.py", "scripts/pose_stream.py", "scripts/live_myohand.py",
+    "scripts/anatomy_*.py", "scripts/male_surface.py", "scripts/setup_makehuman.py",
+    "scripts/benchmark_myohand_occlusions.py", "scripts/score_myohand_occlusions.py",
+    "scripts/calibrate_myohand_replay.py", "scripts/evaluate_hand_selector.py",
+]
+"share/emg2hand/docs" = ["docs/myohand_occlusions.md"]
 "share/emg2hand/scripts/pose_studio_ui" = ["scripts/pose_studio_ui/*"]
 "share/emg2hand/models/manifests" = ["models/manifests/makehuman.json"]
 [tool.setuptools.packages.find]

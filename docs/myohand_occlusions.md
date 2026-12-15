@@ -4,7 +4,27 @@ Use this workflow to compare finger joint predictions and simulated motion again
 
 ## Setup
 
-Use the desktop extra of this checkout and the MaViS checkout containing the experimental `handtrack.processing._emg_occlusion` module. Keep participant manifests, baseline arrays and results outside both repositories. The benchmark scripts are source-checkout tools and do not create a runtime dependency between the packages.
+Use `emg2hand[desktop]` and the MaViS build containing the experimental
+`handtrack.processing._emg_occlusion` module. The packages install independently.
+Keep participant manifests, baseline arrays and results outside both repositories.
+Use absolute paths and fresh output directories.
+
+### Installed study wheels
+
+With both study wheels installed in the same virtual environment, use the
+following PowerShell commands. Set `$Manifest`, `$Baseline` and `$Output` to your
+own paths and choose your right-hand take indices. For the calibration and
+selection commands below, replace `scripts/` with `$Tools/` inside double quotes.
+
+```powershell
+$Share = python -c "import sysconfig; print(sysconfig.get_path('data') + '/share')"
+$Tools = "$Share/emg2hand/scripts"
+python "$Share/mavis-track/scripts/benchmark_emg_occlusions.py" $Manifest $Baseline --takes 0 2
+python "$Tools/benchmark_myohand_occlusions.py" $Manifest $Baseline $Output --takes 0 2
+python "$Tools/score_myohand_occlusions.py" $Output
+```
+
+### Source checkouts
 
 The example assumes that `$Mavis` points at the experimental checkout and that `$Manifest`, `$Baseline` and `$Output` are paths you selected. Use a fresh output directory. Set the take numbers to your own right-hand recordings. First create the baseline with the MaViS environment and its `scripts/benchmark_emg_occlusions.py`. Then use the emg2pose desktop environment for the remaining commands.
 
