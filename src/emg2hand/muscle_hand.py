@@ -81,6 +81,16 @@ class MuscleHand:
     def muscle_names(self):
         return tuple(self.model.actuator(i).name for i in self.muscles)
 
+    def reset(self):
+        """Reset dynamics, feedback and the solver warm start for a new trial."""
+        mj.mj_resetData(self.model, self.data)
+        self._solution.fill(0.)
+        self.reference[:] = np.clip(self.data.qpos[self.joints], self.lower, self.upper)
+        self.reference_velocity.fill(0.)
+        self.request[:] = self.reference
+        self.request_time = None
+        self.status = "waiting"
+
     def set_target(self, angles_rad):
         angles = np.asarray(angles_rad, dtype=float)
         if angles.shape != self.reference.shape:

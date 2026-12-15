@@ -129,6 +129,9 @@ python scripts/replay_muscle_hand.py
 python scripts/replay_muscle_hand.py --input trial.npz --output replay.npz
 ```
 
+For an offline comparison against the experimental MaViS hand blackout model, see
+[predicting joint angles and replaying muscle dynamics](docs/myohand_occlusions.md).
+
 The trial NPZ contains `time_s` in increasing seconds, `joint_names` as a Unicode array of MyoHand coordinate names, and `target_rad` as a sample-by-joint array of signed radians. The 14 controller coordinates are required in any column order: `mp_flexion_r`, `ip_flexion_r`, and `mcpN_flexion_r`, `pmN_flexion_r`, and `mdN_flexion_r` for digits 2–5. Use NaN for an unavailable command row. Optional `reference_rad` and boolean `reference_valid` carry the reference and its per-coordinate validity mask.
 
 For a saved deployment examples NPZ, pass `--deployment-summary summary.json --trial ID` with `--input`; use the exact trial ID in the archive. Replay preserves the recorded time offsets and applies each target on the next native step. The output includes requested, bounded, and simulated angles, excitation and activation traces, and peak joint-limit excursion. Where reference labels are available, it compares the direct and simulated poses on common valid entries after a one-second warm-up. These experiments use generic MyoHand dynamics.
