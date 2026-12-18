@@ -2,7 +2,8 @@
 
 FaceEMG's **Face Muscle_Viz** tab uses this checkout for facial replay,
 electrode geometry, clock handling, signal projection, and anatomy. Install
-`emg2hand` in the FaceEMG environment or keep `emg2pose` next to `face-emg`.
+Pose Studio in the FaceEMG environment or point `EMG2POSE_ROOT` at this
+checkout. Existing sibling checkouts named `emg2pose` continue to work.
 
 In **Recorded 3D**, open a prepared `*.json.gz` replay with its camera MP4.
 Set `FACEEMG_REPLAY_DIRECTORY` to list prepared trials automatically. Run this

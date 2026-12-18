@@ -1,18 +1,26 @@
-# EMG2Hand
+# Pose Studio
 
-A research Python package for exploring the relationship between surface electromyography (EMG), muscle activity, and human hand and wrist movement using signal processing, machine learning, and musculoskeletal modeling.
+Pose Studio combines motion tracking, interactive anatomy, and wearable EMG analysis.
+It includes the EMG2Hand research tools for hand and wrist modeling.
 
 This project is under active development.
 
 ## Quick start
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer. From a clone of
+[pose-studio](https://github.com/Neuro-Mechatronics-Interfaces/pose-studio),
+activate a fresh virtual environment and install the extras you need.
 
 ```bash
 python -m pip install -e ".[dev,viz,xdf]"
 pytest -q
 emg2hand --help
 ```
+
+For the desktop app, run `python -m pip install -e ".[studio]"` and then
+`pose-studio`. The Python import is `pose_studio`. The previous `emg2hand`
+imports and command remain available. See the [migration guide](docs/migration.md)
+for existing environments and packages with legacy dependency requirements.
 
 Keep recordings, experiment results, and third-party model assets outside the repository.
 
@@ -310,7 +318,7 @@ Re-import any avatars used only in older, session-only versions once.
 Landmark streams, calibration, STL attachments and motion clips are excluded.
 
 Install the desktop dependencies above and place the NML_Hand_Exo checkout next to
-emg2pose, or set `EMG2POSE_EXO_VIEWER` to its `viewer` directory. The exporter imports
+pose-studio, or set `EMG2POSE_EXO_VIEWER` to its `viewer` directory. The exporter imports
 Python helpers from that checkout. The renderer integration was tested with Exo
 revision `62e81f5`. Pose Studio runs from the source checkout.
 

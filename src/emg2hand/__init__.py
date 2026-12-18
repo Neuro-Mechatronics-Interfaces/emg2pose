@@ -1,2 +1,2 @@
-"""EMG2Hand research toolkit; model outputs are not validated physiological measurements."""
-__version__ = "0.4.0"
+"""Legacy imports for Pose Studio's EMG2Hand research tools."""
+from pose_studio import __version__ as __version__

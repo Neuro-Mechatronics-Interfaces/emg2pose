@@ -88,14 +88,14 @@ def clone_pinned(root, repo):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--resources-root', type=Path, required=True, help='External_Resources outside the emg2pose repository')
+    p.add_argument('--resources-root', type=Path, required=True, help='External_Resources outside the pose-studio repository')
     p.add_argument('--execute', action='store_true', help='Clone pinned repositories and stage verified assets')
     p.add_argument('--only', nargs='+', help='Repository directory names to stage (default: all)')
     args = p.parse_args()
     root = args.resources_root.resolve()
     package_root = MANIFEST.parents[2]
     if root == package_root or package_root in root.parents:
-        p.error('resources root must be outside the emg2pose repository')
+        p.error('resources root must be outside the pose-studio repository')
     manifest = json.loads(MANIFEST.read_text())
     repos = manifest['repositories']
     if args.only:

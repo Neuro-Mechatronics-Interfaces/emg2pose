@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "emg2hand"
+version = "0.4.0"
+description = "Legacy dependency metadata for Pose Studio"
+requires-python = ">=3.10"
+dependencies = ["pose-studio==0.4.0"]
+
+[project.optional-dependencies]
+dev = ["pose-studio[dev]==0.4.0"]
+desktop = ["pose-studio[desktop]==0.4.0"]
+studio = ["pose-studio[studio]==0.4.0"]
+viz = ["pose-studio[viz]==0.4.0"]
+xdf = ["pose-studio[xdf]==0.4.0"]
+myohand = ["pose-studio[myohand]==0.4.0"]
+
+[tool.setuptools]
+packages = []

@@ -61,7 +61,7 @@ def test_stream_only_renders_changes(exo_viewer, monkeypatch):
 
 
 def test_movement_csv_validation_and_motion(monkeypatch, exo_viewer):
-    import pose_studio
+    import studio_server as pose_studio
     import setup_makehuman
 
     monkeypatch.setattr(setup_makehuman, "resources", lambda: None)
@@ -174,7 +174,7 @@ def test_sleeve_camera_fit_is_specific_to_the_arm_recording(monkeypatch, tmp_pat
 @pytest.mark.parametrize("option", ["--stream", "--mavis"])
 def test_stream_port_cli(monkeypatch, option):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
-    import pose_studio
+    import studio_server as pose_studio
 
     ports = []
     monkeypatch.setattr(pose_studio, "serve", lambda *args: ports.append(args[-2]))

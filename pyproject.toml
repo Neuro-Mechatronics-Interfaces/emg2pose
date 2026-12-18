@@ -2,9 +2,9 @@
 requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 [project]
-name = "emg2hand"
+name = "pose-studio"
 version = "0.4.0"
-description = "Research tools for wearable EMG and neuromusculoskeletal hand modeling"
+description = "Pose Studio for motion tracking, wearable EMG and musculoskeletal modeling"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10", "scikit-learn>=1.2"]
@@ -14,13 +14,13 @@ viz = ["plotly>=5"]
 dev = ["pytest>=7"]
 myohand = ["mujoco>=3"]
 desktop = ["mujoco==3.17.0", "myo-sim==0.2.5", "scipy>=1.14", "pylsl>=1.17,<2"]
-studio = ["emg2hand[desktop]", "pywebview>=5.4,<7"]
+studio = ["pose-studio[desktop]", "pywebview>=5.4,<7"]
 [project.scripts]
-emg2hand = "emg2hand.cli:main"
-pose-studio = "emg2hand.studio_gui:main"
+emg2hand = "pose_studio.cli:main"
+pose-studio = "pose_studio.studio_gui:main"
 [tool.setuptools.data-files]
 "share/emg2hand/scripts" = [
-    "scripts/pose_studio.py", "scripts/pose_stream.py", "scripts/live_myohand.py",
+    "scripts/pose_studio.py", "scripts/studio_server.py", "scripts/pose_stream.py", "scripts/live_myohand.py",
     "scripts/anatomy_*.py", "scripts/male_surface.py", "scripts/setup_makehuman.py",
     "scripts/benchmark_myohand_occlusions.py", "scripts/score_myohand_occlusions.py",
     "scripts/calibrate_myohand_replay.py", "scripts/evaluate_hand_selector.py",
